@@ -1,0 +1,243 @@
+// API client — all requests go through the backend with HTTP-only session cookies
+
+const API_ROOT = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+const API_BASE = API_ROOT ? `${API_ROOT}/api` : '/api'
+
+export class UnauthorizedError extends Error {
+  constructor(message = 'Your session has expired. Please log in again.') {
+    super(message)
+    this.name = 'UnauthorizedError'
+  }
+}
+
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    ...options,
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Network error' }))
+    if (res.status === 401) {
+      throw new UnauthorizedError(err.detail || 'Your session has expired. Please log in again.')
+    }
+    throw new Error(err.detail || `Request failed: ${res.status}`)
+  }
+  return res.json()
+}
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+export interface AuthUser {
+  id: string
+  username: string
+  name: string
+  email?: string
+  avatar_url?: string
+  created_at: string
+}
+
+export interface SourceReference {
+  document_id: string
+  filename: string
+  page_number: number
+  excerpt: string
+}
+
+export interface Message {
+  id: string
+  role: 'user' | 'assistant' | 'system'
+  content: string
+  intent?: string
+  created_at: string
+  sources?: SourceReference[]
+  streaming?: boolean
+}
+
+export interface Conversation {
+  id: string
+  title: string
+  created_at: string
+  updated_at: string
+  messages?: Message[]
+}
+
+export interface Document {
+  id: string
+  filename: string
+  file_size: number
+  page_count: number
+  status: 'processing' | 'ready' | 'failed'
+  error_message?: string
+  created_at: string
+}
+
+export interface Profile {
+  id: string
+  name: string
+  email?: string
+  avatar_url?: string
+  created_at: string
+}
+
+export interface EmailRequest {
+  action: string
+  input_text: string
+  context?: string
+  tone?: string
+}
+
+export interface EmailResponse {
+  subject?: string
+  body: string
+  tone: string
+  action: string
+}
+
+export interface ApplicationRequest {
+  action: string
+  resume_text: string
+  job_description: string
+  additional_info?: string
+  specific_question?: string
+}
+
+export interface JobAnalysisRequest {
+  job_description: string
+  resume_text?: string
+}
+
+// ─── Auth ────────────────────────────────────────────────────────────────────
+
+export const login = (username: string, password: string): Promise<{ user: AuthUser }> =>
+  request<{ user: AuthUser }>('/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ username, password }),
+  })
+
+export const logout = (): Promise<{ logged_out: boolean }> =>
+  request<{ logged_out: boolean }>('/auth/logout', { method: 'POST' })
+
+export const getMe = (): Promise<AuthUser> =>
+  request<AuthUser>('/auth/me')
+
+// ─── Chat ────────────────────────────────────────────────────────────────────
+
+export type StreamEvent =
+  | { type: 'meta'; conversation_id: string; intent: string; sources: SourceReference[] }
+  | { type: 'chunk'; content: string }
+  | { type: 'done'; conversation_id: string }
+  | { type: 'error'; detail: string }
+
+export async function* streamChat(params: {
+  conversation_id?: string
+  message: string
+  document_ids?: string[]
+}): AsyncGenerator<StreamEvent> {
+  const res = await fetch(`${API_BASE}/chat`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...params, stream: true }),
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Chat request failed' }))
+    if (res.status === 401) {
+      throw new UnauthorizedError(err.detail || 'Your session has expired. Please log in again.')
+    }
+    yield { type: 'error', detail: err.detail || 'Chat request failed' }
+    return
+  }
+  const reader = res.body!.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+
+  while (true) {
+    const { done, value } = await reader.read()
+    if (done) break
+    buffer += decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop() || ''
+    for (const line of lines) {
+      if (line.startsWith('data: ')) {
+        try {
+          const data = JSON.parse(line.slice(6))
+          yield data as StreamEvent
+        } catch {
+          // skip malformed
+        }
+      }
+    }
+  }
+}
+
+// ─── Conversations ───────────────────────────────────────────────────────────
+
+export const listConversations = (): Promise<Conversation[]> =>
+  request<Conversation[]>('/conversations')
+
+export const createConversation = (): Promise<Conversation> =>
+  request<Conversation>('/conversations', { method: 'POST' })
+
+export const getConversation = (id: string): Promise<Conversation> =>
+  request<Conversation>(`/conversations/${id}`)
+
+export const deleteConversation = (id: string): Promise<void> =>
+  request<void>(`/conversations/${id}`, { method: 'DELETE' })
+
+export const clearAllConversations = (): Promise<void> =>
+  request<void>('/conversations', { method: 'DELETE' })
+
+// ─── Documents ───────────────────────────────────────────────────────────────
+
+export const listDocuments = (): Promise<Document[]> =>
+  request<Document[]>('/documents')
+
+export const getDocument = (id: string): Promise<Document> =>
+  request<Document>(`/documents/${id}`)
+
+export const deleteDocument = (id: string): Promise<void> =>
+  request<void>(`/documents/${id}`, { method: 'DELETE' })
+
+export const deleteAllDocuments = (): Promise<void> =>
+  request<void>('/documents', { method: 'DELETE' })
+
+export async function uploadDocument(file: File, conversationId?: string): Promise<Document> {
+  const form = new FormData()
+  form.append('file', file)
+  if (conversationId) form.append('conversation_id', conversationId)
+  const res = await fetch(`${API_BASE}/documents/upload`, {
+    method: 'POST',
+    credentials: 'include',
+    body: form,
+  })
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: 'Upload failed' }))
+    if (res.status === 401) {
+      throw new UnauthorizedError(err.detail || 'Your session has expired. Please log in again.')
+    }
+    throw new Error(err.detail || 'Upload failed')
+  }
+  return res.json()
+}
+
+// ─── Email ───────────────────────────────────────────────────────────────────
+
+export const draftEmail = (req: EmailRequest): Promise<EmailResponse> =>
+  request<EmailResponse>('/email/draft', { method: 'POST', body: JSON.stringify(req) })
+
+// ─── Application ─────────────────────────────────────────────────────────────
+
+export const generateApplication = (req: ApplicationRequest) =>
+  request('/application/generate', { method: 'POST', body: JSON.stringify(req) })
+
+export const analyzeJob = (req: JobAnalysisRequest) =>
+  request('/job/analyze', { method: 'POST', body: JSON.stringify(req) })
+
+// ─── Profile ─────────────────────────────────────────────────────────────────
+
+export const getProfile = (): Promise<Profile> =>
+  request<Profile>('/profile')
+
+export const updateProfile = (data: Partial<Profile>): Promise<Profile> =>
+  request<Profile>('/profile', { method: 'PATCH', body: JSON.stringify(data) })

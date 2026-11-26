@@ -1,0 +1,140 @@
+"""Authentication service: password hashing, fixed-user seeding, and HTTP-only session cookies."""
+
+from __future__ import annotations
+import base64
+import hashlib
+import hmac
+import json
+import logging
+import secrets
+import time
+from typing import Optional
+
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import get_settings
+from app.models.database import get_db
+from app.models.tables import User
+
+logger = logging.getLogger(__name__)
+settings = get_settings()
+
+SESSION_COOKIE_NAME = "tinnitallugpt_session"
+
+FIXED_USERS = [
+    {"id": "user-priyanshu", "username": "priyanshu", "name": "Priyanshu"},
+    {"id": "user-vivek", "username": "vivek", "name": "Vivek"},
+]
+
+
+def hash_password(password: str) -> str:
+    """Hash a password with PBKDF2-HMAC-SHA256 and a random 16-byte salt."""
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+    return f"pbkdf2_sha256${salt}${dk.hex()}"
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify a plaintext password against a stored PBKDF2-HMAC-SHA256 hash."""
+    if not stored_hash or "$" not in stored_hash:
+        return False
+    try:
+        algo, salt, expected_hex = stored_hash.split("$", 2)
+        if algo != "pbkdf2_sha256":
+            return False
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt.encode("utf-8"), 120_000)
+        return hmac.compare_digest(dk.hex(), expected_hex)
+    except Exception:
+        return False
+
+
+def _get_configured_password(username: str) -> str:
+    if username == "priyanshu":
+        return settings.priyanshu_password
+    if username == "vivek":
+        return settings.vivek_password
+    return ""
+
+
+async def seed_fixed_users(db: AsyncSession) -> None:
+    """Ensure the two fixed users exist and their password hashes match env vars."""
+    for spec in FIXED_USERS:
+        username = spec["username"]
+        raw_password = _get_configured_password(username)
+
+        result = await db.execute(select(User).where(User.username == username))
+        user = result.scalar_one_or_none()
+        if not user:
+            user = await db.get(User, spec["id"])
+
+        if not user:
+            user = User(
+                id=spec["id"],
+                username=username,
+                name=spec["name"],
+                password_hash=hash_password(raw_password) if raw_password else None,
+            )
+            db.add(user)
+        else:
+            user.username = username
+            user.name = spec["name"]
+            if raw_password:
+                if not user.password_hash or not verify_password(raw_password, user.password_hash):
+                    user.password_hash = hash_password(raw_password)
+            else:
+                user.password_hash = None
+
+        if not raw_password:
+            logger.warning("%s_PASSWORD is not set in environment; %s cannot log in until configured.", username.upper(), spec["name"])
+
+    await db.commit()
+
+
+def create_session_token(user_id: str) -> str:
+    """Create a signed session token containing user_id and expiration timestamp."""
+    exp = int(time.time()) + settings.session_expire_hours * 3600
+    payload = json.dumps({"uid": user_id, "exp": exp}, separators=(",", ":")).encode("utf-8")
+    payload_b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    sig = hmac.new(settings.secret_key.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    return f"{payload_b64}.{sig}"
+
+
+def verify_session_token(token: str) -> Optional[str]:
+    """Verify signed session token and return user_id if valid and unexpired."""
+    if not token or "." not in token:
+        return None
+    try:
+        payload_b64, sig = token.rsplit(".", 1)
+        expected_sig = hmac.new(
+            settings.secret_key.encode("utf-8"),
+            payload_b64.encode("ascii"),
+            hashlib.sha256,
+        ).hexdigest()
+        if not hmac.compare_digest(sig, expected_sig):
+            return None
+        padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+        data = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
+        if int(data.get("exp", 0)) < int(time.time()):
+            return None
+        uid = data.get("uid")
+        return uid if isinstance(uid, str) and uid else None
+    except Exception:
+        return None
+
+
+async def get_current_user(request: Request, db: AsyncSession = Depends(get_db)) -> User:
+    """FastAPI dependency that resolves the authenticated user from the HTTP-only cookie."""
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    if not token:
+        raise HTTPException(status_code=401, detail="Your session has expired. Please log in again.")
+
+    user_id = verify_session_token(token)
+    if not user_id:
+        raise HTTPException(status_code=401, detail="Your session has expired. Please log in again.")
+
+    user = await db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=401, detail="Your session has expired. Please log in again.")
+    return user

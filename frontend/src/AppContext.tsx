@@ -1,0 +1,393 @@
+import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react'
+import {
+  AuthUser, Conversation, Message, Document, Profile, SourceReference,
+  UnauthorizedError, login as apiLogin, logout as apiLogout, getMe,
+  listConversations, getConversation, deleteConversation, clearAllConversations,
+  listDocuments, uploadDocument, deleteDocument, deleteAllDocuments,
+  getProfile, updateProfile, streamChat,
+} from './api'
+
+// ─── Types ───────────────────────────────────────────────────────────────────
+
+interface AppState {
+  currentUser: AuthUser | null
+  authChecking: boolean
+  authError: string | null
+  theme: 'light' | 'dark' | 'system'
+  sidebarOpen: boolean
+  conversations: Conversation[]
+  activeConversationId: string | null
+  messages: Message[]
+  documents: Document[]
+  activeDocumentIds: string[]
+  profile: Profile | null
+  isLoading: boolean
+  isSending: boolean
+  error: string | null
+  toast: string | null
+}
+
+interface AppActions {
+  loginUser: (username: string, password: string) => Promise<void>
+  logoutUser: () => Promise<void>
+  clearAuthError: () => void
+  setTheme: (t: 'light' | 'dark' | 'system') => void
+  toggleSidebar: () => void
+  setSidebarOpen: (v: boolean) => void
+  loadConversations: () => Promise<void>
+  selectConversation: (id: string) => Promise<void>
+  startNewChat: () => void
+  sendMessage: (text: string) => Promise<void>
+  deleteConv: (id: string) => Promise<void>
+  clearConvs: () => Promise<void>
+  loadDocuments: () => Promise<void>
+  uploadDoc: (file: File) => Promise<Document>
+  removeDoc: (id: string) => Promise<void>
+  clearDocs: () => Promise<void>
+  toggleDocumentActive: (id: string) => void
+  loadProfile: () => Promise<void>
+  saveProfile: (data: Partial<Profile>) => Promise<void>
+  setError: (e: string | null) => void
+}
+
+const AppContext = createContext<(AppState & AppActions) | null>(null)
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
+  const [authChecking, setAuthChecking] = useState(true)
+  const [authError, setAuthError] = useState<string | null>(null)
+
+  const [theme, setThemeState] = useState<'light' | 'dark' | 'system'>('system')
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 768 : true,
+  )
+  const [conversations, setConversations] = useState<Conversation[]>([])
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<Message[]>([])
+  const [documents, setDocuments] = useState<Document[]>([])
+  const [activeDocumentIds, setActiveDocumentIds] = useState<string[]>([])
+  const [profile, setProfile] = useState<Profile | null>(null)
+  const [isLoading, setIsLoading] = useState(false)
+  const [isSending, setIsSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [toast, setToast] = useState<string | null>(null)
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg)
+    setTimeout(() => setToast(prev => (prev === msg ? null : prev)), 2500)
+  }, [])
+
+  const resetClientSessionState = useCallback(() => {
+    setCurrentUser(null)
+    setConversations([])
+    setActiveConversationId(null)
+    setMessages([])
+    setDocuments([])
+    setActiveDocumentIds([])
+    setProfile(null)
+    setError(null)
+  }, [])
+
+  const handleAuthFailure = useCallback((err: unknown) => {
+    if (err instanceof UnauthorizedError) {
+      resetClientSessionState()
+      setAuthError(err.message)
+      return true
+    }
+    return false
+  }, [resetClientSessionState])
+
+  // Apply theme
+  useEffect(() => {
+    const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
+    const effective = theme === 'system' ? (prefersDark ? 'dark' : 'light') : theme
+    document.documentElement.setAttribute('data-theme', effective)
+  }, [theme])
+
+  const setTheme = useCallback((t: 'light' | 'dark' | 'system') => {
+    setThemeState(t)
+    localStorage.setItem('tg-theme', t)
+  }, [])
+
+  useEffect(() => {
+    const saved = localStorage.getItem('tg-theme') as 'light' | 'dark' | 'system' | null
+    if (saved) setThemeState(saved)
+  }, [])
+
+  const loadConversations = useCallback(async () => {
+    try {
+      const convs = await listConversations()
+      setConversations(convs)
+    } catch (err) {
+      handleAuthFailure(err)
+    }
+  }, [handleAuthFailure])
+
+  const loadDocuments = useCallback(async () => {
+    try {
+      const docs = await listDocuments()
+      setDocuments(docs)
+    } catch (err) {
+      handleAuthFailure(err)
+    }
+  }, [handleAuthFailure])
+
+  const loadProfile = useCallback(async () => {
+    try {
+      const p = await getProfile()
+      setProfile(p)
+    } catch (err) {
+      handleAuthFailure(err)
+    }
+  }, [handleAuthFailure])
+
+  const loadUserWorkspace = useCallback(async () => {
+    await Promise.all([loadConversations(), loadDocuments(), loadProfile()])
+  }, [loadConversations, loadDocuments, loadProfile])
+
+  // Check existing HTTP-only cookie session on initial load
+  useEffect(() => {
+    let active = true
+    ;(async () => {
+      try {
+        const user = await getMe()
+        if (!active) return
+        setCurrentUser(user)
+        setProfile(user)
+        await Promise.all([loadConversations(), loadDocuments()])
+      } catch {
+        if (!active) return
+        resetClientSessionState()
+      } finally {
+        if (active) setAuthChecking(false)
+      }
+    })()
+    return () => { active = false }
+  }, [])
+
+  const loginUser = useCallback(async (username: string, password: string) => {
+    setAuthError(null)
+    const { user } = await apiLogin(username, password)
+    setCurrentUser(user)
+    setProfile(user)
+    setActiveConversationId(null)
+    setMessages([])
+    setActiveDocumentIds([])
+    await loadUserWorkspace()
+  }, [loadUserWorkspace])
+
+  const logoutUser = useCallback(async () => {
+    try {
+      await apiLogout()
+    } catch {
+      // ignore network errors on logout
+    } finally {
+      resetClientSessionState()
+      setAuthError(null)
+    }
+  }, [resetClientSessionState])
+
+  const clearAuthError = useCallback(() => setAuthError(null), [])
+
+  const selectConversation = useCallback(async (id: string) => {
+    setActiveConversationId(id)
+    setIsLoading(true)
+    setError(null)
+    try {
+      const conv = await getConversation(id)
+      setMessages(conv.messages || [])
+    } catch (err: any) {
+      if (!handleAuthFailure(err)) {
+        setError(err.message || 'Failed to load conversation.')
+      }
+    } finally {
+      setIsLoading(false)
+    }
+  }, [handleAuthFailure])
+
+  const startNewChat = useCallback(() => {
+    setActiveConversationId(null)
+    setMessages([])
+    setActiveDocumentIds([])
+    setError(null)
+  }, [])
+
+  const sendMessage = useCallback(async (text: string) => {
+    if (!text.trim() || isSending) return
+    setIsSending(true)
+    setError(null)
+
+    const tempUserMsg: Message = {
+      id: `temp-user-${Date.now()}`,
+      role: 'user',
+      content: text,
+      created_at: new Date().toISOString(),
+    }
+    const tempAssistantId = `temp-assistant-${Date.now()}`
+    const tempAssistantMsg: Message = {
+      id: tempAssistantId,
+      role: 'assistant',
+      content: '',
+      created_at: new Date().toISOString(),
+      streaming: true,
+    }
+
+    setMessages(prev => [...prev, tempUserMsg, tempAssistantMsg])
+
+    let conversationId = activeConversationId
+    let sources: SourceReference[] = []
+
+    try {
+      for await (const event of streamChat({
+        conversation_id: conversationId || undefined,
+        message: text,
+        document_ids: activeDocumentIds,
+      })) {
+        if (event.type === 'meta') {
+          conversationId = event.conversation_id
+          sources = event.sources
+          setActiveConversationId(event.conversation_id)
+        } else if (event.type === 'chunk') {
+          setMessages(prev =>
+            prev.map(m =>
+              m.id === tempAssistantId
+                ? { ...m, content: m.content + event.content }
+                : m,
+            ),
+          )
+        } else if (event.type === 'done') {
+          setMessages(prev =>
+            prev.map(m =>
+              m.id === tempAssistantId
+                ? { ...m, streaming: false, sources }
+                : m,
+            ),
+          )
+          await loadConversations()
+        } else if (event.type === 'error') {
+          throw new Error(event.detail)
+        }
+      }
+    } catch (err: any) {
+      if (handleAuthFailure(err)) return
+      setMessages(prev =>
+        prev.map(m =>
+          m.id === tempAssistantId
+            ? { ...m, content: err.message || 'Something went wrong. Please try again.', streaming: false }
+            : m,
+        ),
+      )
+      setError(err.message || 'Failed to send message.')
+    } finally {
+      setIsSending(false)
+    }
+  }, [activeConversationId, activeDocumentIds, isSending, loadConversations, handleAuthFailure])
+
+  const deleteConv = useCallback(async (id: string) => {
+    try {
+      await deleteConversation(id)
+      setConversations(prev => prev.filter(c => c.id !== id))
+      if (activeConversationId === id) startNewChat()
+      showToast('Conversation deleted')
+    } catch (err: any) {
+      if (!handleAuthFailure(err)) {
+        setError(err.message || 'Failed to delete conversation.')
+      }
+    }
+  }, [activeConversationId, startNewChat, handleAuthFailure, showToast])
+
+  const clearConvs = useCallback(async () => {
+    try {
+      await clearAllConversations()
+      startNewChat()
+      setConversations([])
+    } catch (err) {
+      handleAuthFailure(err)
+    }
+  }, [startNewChat, handleAuthFailure])
+
+  const uploadDoc = useCallback(async (file: File): Promise<Document> => {
+    const doc = await uploadDocument(file, activeConversationId || undefined)
+    setDocuments(prev => [doc, ...prev])
+
+    if (doc.status === 'processing') {
+      const poll = async (attempts = 0) => {
+        if (attempts >= 30) return
+        await new Promise(r => setTimeout(r, 1000))
+        try {
+          const { getDocument } = await import('./api')
+          const updated = await getDocument(doc.id)
+          setDocuments(prev => prev.map(d => (d.id === doc.id ? updated : d)))
+          if (updated.status === 'processing') {
+            poll(attempts + 1)
+          }
+        } catch {
+          // stop polling on error
+        }
+      }
+      poll()
+    }
+
+    return doc
+  }, [activeConversationId])
+
+  const removeDoc = useCallback(async (id: string) => {
+    try {
+      await deleteDocument(id)
+      setDocuments(prev => prev.filter(d => d.id !== id))
+      setActiveDocumentIds(prev => prev.filter(did => did !== id))
+    } catch (err) {
+      handleAuthFailure(err)
+    }
+  }, [handleAuthFailure])
+
+  const clearDocs = useCallback(async () => {
+    try {
+      await deleteAllDocuments()
+      setDocuments([])
+      setActiveDocumentIds([])
+    } catch (err) {
+      handleAuthFailure(err)
+    }
+  }, [handleAuthFailure])
+
+  const toggleDocumentActive = useCallback((id: string) => {
+    setActiveDocumentIds(prev =>
+      prev.includes(id) ? prev.filter(d => d !== id) : [...prev, id],
+    )
+  }, [])
+
+  const saveProfile = useCallback(async (data: Partial<Profile>) => {
+    const updated = await updateProfile(data)
+    setProfile(updated)
+    setCurrentUser(prev => (prev ? { ...prev, name: updated.name, email: updated.email } : prev))
+  }, [])
+
+  const toggleSidebar = () => setSidebarOpen(o => !o)
+
+  return (
+    <AppContext.Provider
+      value={{
+        currentUser, authChecking, authError,
+        theme, sidebarOpen, conversations, activeConversationId,
+        messages, documents, activeDocumentIds,
+        profile, isLoading, isSending, error, toast,
+        loginUser, logoutUser, clearAuthError,
+        setTheme, toggleSidebar, setSidebarOpen,
+        loadConversations, selectConversation, startNewChat, sendMessage,
+        deleteConv, clearConvs,
+        loadDocuments, uploadDoc, removeDoc, clearDocs, toggleDocumentActive,
+        loadProfile, saveProfile,
+        setError,
+      }}
+    >
+      {children}
+    </AppContext.Provider>
+  )
+}
+
+export function useApp() {
+  const ctx = useContext(AppContext)
+  if (!ctx) throw new Error('useApp must be used inside AppProvider')
+  return ctx
+}
