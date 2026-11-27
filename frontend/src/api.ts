@@ -17,6 +17,46 @@ if (!API_ROOT && import.meta.env.PROD) {
   )
 }
 
+const AUTH_TOKEN_KEY = 'tg-auth-token'
+
+export function getStoredToken(): string | null {
+  try {
+    return localStorage.getItem(AUTH_TOKEN_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setStoredToken(token: string | null): void {
+  try {
+    if (token) {
+      localStorage.setItem(AUTH_TOKEN_KEY, token)
+    } else {
+      localStorage.removeItem(AUTH_TOKEN_KEY)
+    }
+  } catch {
+    // Ignore storage errors in restricted environments; cookie fallback still applies
+  }
+}
+
+function authHeaders(extra?: HeadersInit): Record<string, string> {
+  const headers: Record<string, string> = {}
+  const token = getStoredToken()
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
+  if (extra) {
+    if (extra instanceof Headers) {
+      extra.forEach((v, k) => { headers[k] = v })
+    } else if (Array.isArray(extra)) {
+      extra.forEach(([k, v]) => { headers[k] = v })
+    } else {
+      Object.assign(headers, extra)
+    }
+  }
+  return headers
+}
+
 export class UnauthorizedError extends Error {
   constructor(message = 'Your session has expired. Please log in again.') {
     super(message)
@@ -28,9 +68,9 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   let res: Response
   try {
     res = await fetch(`${API_BASE}${path}`, {
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json', ...options?.headers },
       ...options,
+      credentials: 'include',
+      headers: authHeaders({ 'Content-Type': 'application/json', ...(options?.headers as Record<string, string> | undefined) }),
     })
   } catch (networkErr: any) {
     // Network-level failure (CORS preflight blocked, server unreachable, etc.)
@@ -45,6 +85,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }))
     if (res.status === 401) {
+      setStoredToken(null)
       throw new UnauthorizedError(err.detail || 'Your session has expired. Please log in again.')
     }
     throw new Error(err.detail || `Request failed: ${res.status}`)
@@ -135,14 +176,24 @@ export interface JobAnalysisRequest {
 
 // ─── Auth ────────────────────────────────────────────────────────────────────
 
-export const login = (username: string, password: string): Promise<{ user: AuthUser }> =>
-  request<{ user: AuthUser }>('/auth/login', {
+export const login = async (username: string, password: string): Promise<{ user: AuthUser; access_token?: string }> => {
+  const data = await request<{ user: AuthUser; access_token?: string }>('/auth/login', {
     method: 'POST',
     body: JSON.stringify({ username, password }),
   })
+  if (data.access_token) {
+    setStoredToken(data.access_token)
+  }
+  return data
+}
 
-export const logout = (): Promise<{ logged_out: boolean }> =>
-  request<{ logged_out: boolean }>('/auth/logout', { method: 'POST' })
+export const logout = async (): Promise<{ logged_out: boolean }> => {
+  try {
+    return await request<{ logged_out: boolean }>('/auth/logout', { method: 'POST' })
+  } finally {
+    setStoredToken(null)
+  }
+}
 
 export const getMe = (): Promise<AuthUser> =>
   request<AuthUser>('/auth/me')
@@ -165,7 +216,7 @@ export async function* streamChat(params: {
     res = await fetch(`${API_BASE}/chat`, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ ...params, stream: true }),
     })
   } catch (networkErr: any) {
@@ -175,6 +226,7 @@ export async function* streamChat(params: {
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Chat request failed' }))
     if (res.status === 401) {
+      setStoredToken(null)
       throw new UnauthorizedError(err.detail || 'Your session has expired. Please log in again.')
     }
     yield { type: 'error', detail: err.detail || 'Chat request failed' }
@@ -243,6 +295,7 @@ export async function uploadDocument(file: File, conversationId?: string): Promi
     res = await fetch(`${API_BASE}/documents/upload`, {
       method: 'POST',
       credentials: 'include',
+      headers: authHeaders(),
       body: form,
     })
   } catch (networkErr: any) {
@@ -251,6 +304,7 @@ export async function uploadDocument(file: File, conversationId?: string): Promi
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Upload failed' }))
     if (res.status === 401) {
+      setStoredToken(null)
       throw new UnauthorizedError(err.detail || 'Your session has expired. Please log in again.')
     }
     throw new Error(err.detail || 'Upload failed')

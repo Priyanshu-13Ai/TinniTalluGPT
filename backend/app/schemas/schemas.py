@@ -26,6 +26,7 @@ class AuthUserOut(BaseModel):
 
 class AuthResponse(BaseModel):
     user: AuthUserOut
+    access_token: Optional[str] = None
 
 
 # ─── Chat ─────────────────────────────────────────────────────────────────────

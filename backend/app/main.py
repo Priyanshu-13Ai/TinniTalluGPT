@@ -96,8 +96,11 @@ app.include_router(profile.router)
 
 @app.get("/health")
 async def health():
+    s = get_settings()
     return {
         "status": "ok",
-        "model": settings.groq_model,
-        "api_key_configured": bool(settings.groq_api_key),
+        "app_env": s.app_env,
+        "model": s.groq_model,
+        "api_key_configured": bool(s.groq_api_key),
+        "secret_key_configured": bool(s.secret_key and s.secret_key != "change-me-to-a-random-secret"),
     }

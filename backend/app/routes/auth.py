@@ -74,7 +74,8 @@ async def login(request: LoginRequest, response: Response, db: AsyncSession = De
             email=user.email,
             avatar_url=user.avatar_url,
             created_at=user.created_at,
-        )
+        ),
+        access_token=token,
     )
 
 

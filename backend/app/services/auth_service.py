@@ -148,11 +148,20 @@ def verify_session_token(token: str) -> Optional[str]:
 
 
 async def get_current_user(request: Request, db: AsyncSession = Depends(get_db)) -> User:
-    """FastAPI dependency that resolves the authenticated user from the HTTP-only cookie."""
-    token = request.cookies.get(SESSION_COOKIE_NAME)
-    if not token:
+    """Resolve the authenticated user from Authorization Bearer header or HTTP-only cookie."""
+    auth_header = request.headers.get("authorization", "")
+    bearer_token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else None
+    cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
+
+    if bearer_token:
+        token = bearer_token
+        auth_source = "bearer"
+    elif cookie_token:
+        token = cookie_token
+        auth_source = "cookie"
+    else:
         logger.info(
-            "Auth failed: no '%s' cookie on %s %s (origin: %s)",
+            "Auth failed (401): neither Bearer token nor '%s' cookie present on %s %s (origin=%s)",
             SESSION_COOKIE_NAME,
             request.method,
             request.url.path,
@@ -162,12 +171,17 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
 
     user_id = verify_session_token(token)
     if not user_id:
-        # Already logged at WARNING level inside verify_session_token
+        logger.warning(
+            "Auth failed (401): invalid or expired %s token on %s %s",
+            auth_source,
+            request.method,
+            request.url.path,
+        )
         raise HTTPException(status_code=401, detail="Your session has expired. Please log in again.")
 
     user = await db.get(User, user_id)
     if not user:
-        logger.warning("Auth failed: token had valid uid=%s but user not found in DB", user_id)
+        logger.warning("Auth failed (401): %s token had valid uid=%s but user not found in DB", auth_source, user_id)
         raise HTTPException(status_code=401, detail="Your session has expired. Please log in again.")
 
     return user

@@ -159,17 +159,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       } catch (err: any) {
         if (!active) return
         resetClientSessionState()
-        // Only show "session expired" if the backend explicitly returned 401.
-        // A network error (server unreachable, CORS, cold start) must NOT be
-        // shown as "session expired" — it confuses users into thinking they
-        // need to log in when the real problem is connectivity.
+        // On initial app load, a 401 simply means the user has no active session yet
+        // (or their previous session expired while away). Show the clean login screen
+        // without flashing an error banner before they've even tried to log in.
         if (err instanceof UnauthorizedError) {
-          setAuthError(err.message)
+          console.info('[TinniTalluGPT] No active session on startup:', err.message)
         } else if (err?.message?.includes('Cannot reach the server')) {
-          // Network/CORS error on startup — don't set authError, just let them log in fresh
           console.warn('[TinniTalluGPT] Could not restore session (server unreachable):', err.message)
         }
-        // Any other unexpected error — silent, user just sees the login screen
       } finally {
         if (active) setAuthChecking(false)
       }
