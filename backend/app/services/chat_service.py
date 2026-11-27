@@ -31,11 +31,15 @@ async def get_or_create_conversation(
 ) -> Conversation:
     if conversation_id:
         conv = await db.get(Conversation, conversation_id)
-        if not conv:
-            raise HTTPException(status_code=404, detail="Conversation not found.")
-        if conv.user_id != user_id:
-            raise HTTPException(status_code=403, detail="Not authorized to access this conversation.")
-        return conv
+        if conv:
+            if conv.user_id != user_id:
+                raise HTTPException(status_code=403, detail="Not authorized to access this conversation.")
+            return conv
+        logger.warning(
+            "Conversation %s not found for user %s (e.g. deleted or DB reset); creating a new conversation.",
+            conversation_id,
+            user_id,
+        )
 
     conv = Conversation(id=str(uuid.uuid4()), user_id=user_id, title="New Conversation")
     db.add(conv)

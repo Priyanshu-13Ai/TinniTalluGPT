@@ -97,9 +97,11 @@ app.include_router(profile.router)
 @app.get("/health")
 async def health():
     s = get_settings()
+    db_type = "sqlite" if s.async_database_url.startswith("sqlite") else "postgresql"
     return {
         "status": "ok",
         "app_env": s.app_env,
+        "database": db_type,
         "model": s.groq_model,
         "api_key_configured": bool(s.groq_api_key),
         "secret_key_configured": bool(s.secret_key and s.secret_key != "change-me-to-a-random-secret"),
