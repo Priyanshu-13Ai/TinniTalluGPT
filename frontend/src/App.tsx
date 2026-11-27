@@ -54,7 +54,7 @@ export default function App() {
           <div className="topbar-title">
             {!sidebarOpen && (
               <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600, color: 'var(--text-primary)' }}>
-                <Logo size={28} /> TinniTalluGPT
+                <Logo size={28} /> TINNI.AI
               </span>
             )}
           </div>

@@ -60,7 +60,7 @@ export function Sidebar({ onSettingsOpen, onProfileOpen }: Props) {
         <div className="sidebar-header">
           <div className="sidebar-logo">
             <Logo size={36} />
-            <span>TinniTalluGPT</span>
+            <span>TINNI.AI</span>
           </div>
         </div>
 

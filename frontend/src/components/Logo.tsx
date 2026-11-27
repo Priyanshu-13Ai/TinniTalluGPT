@@ -1,9 +1,9 @@
-// Logo component using user-provided TinniTalluGPT logo
+// Logo component using user-provided TINNI.AI logo
 export function Logo({ size = 36 }: { size?: number }) {
   return (
     <img
       src="/logo.png"
-      alt="TinniTalluGPT"
+      alt="TINNI.AI"
       className="brand-logo"
       style={{
         height: size,

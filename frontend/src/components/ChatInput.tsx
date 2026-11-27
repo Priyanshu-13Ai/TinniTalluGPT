@@ -102,7 +102,7 @@ export function ChatInput({ onSend, disabled }: Props) {
           <textarea
             ref={textareaRef}
             className="chat-textarea"
-            placeholder="Ask TinniTalluGPT anything..."
+            placeholder="Ask TINNI.AI anything..."
             value={text}
             onChange={e => setText(e.target.value)}
             onKeyDown={handleKeyDown}

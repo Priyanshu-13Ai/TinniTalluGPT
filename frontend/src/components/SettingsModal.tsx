@@ -78,7 +78,7 @@ export function SettingsModal({ onClose }: Props) {
           <div>
             <div className="settings-section-title">About</div>
             <div className="settings-row">
-              <div className="settings-row-label">TinniTalluGPT</div>
+              <div className="settings-row-label">TINNI.AI</div>
               <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>v1.0.0</span>
             </div>
           </div>
