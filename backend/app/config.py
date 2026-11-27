@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     # App
     app_env: str = "development"
     secret_key: str = "change-me-to-a-random-secret"
-    allowed_origins: str = "http://localhost:5173"
+    allowed_origins: str = "http://localhost:5173,http://localhost:3000"
     session_expire_hours: int = 168  # 7 days
 
     # Fixed users (must be set via PRIYANSHU_PASSWORD / VIVEK_PASSWORD in .env)

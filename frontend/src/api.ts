@@ -1,7 +1,17 @@
 // API client — all requests go through the backend with HTTP-only session cookies
 
-const API_ROOT = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '')
+// VITE_API_URL must be set to the Render backend URL on Vercel, e.g.:
+//   https://tinnitallugpt-1.onrender.com
+// If not set, falls back to relative /api (only works in local dev with vite proxy).
+const API_ROOT = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 const API_BASE = API_ROOT ? `${API_ROOT}/api` : '/api'
+
+if (!API_ROOT && import.meta.env.PROD) {
+  console.error(
+    '[TinniTalluGPT] VITE_API_URL is not set! ' +
+    'Set it to your Render backend URL in Vercel environment variables.',
+  )
+}
 
 export class UnauthorizedError extends Error {
   constructor(message = 'Your session has expired. Please log in again.') {
@@ -11,13 +21,25 @@ export class UnauthorizedError extends Error {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...options?.headers },
-    ...options,
-  })
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', ...options?.headers },
+      ...options,
+    })
+  } catch (networkErr: any) {
+    // Network-level failure (CORS preflight blocked, server unreachable, etc.)
+    const target = `${API_BASE}${path}`
+    console.error('[TinniTalluGPT] Network error reaching', target, networkErr)
+    throw new Error(
+      `Cannot reach the server. ` +
+      `Please check your internet connection or try again in a moment. ` +
+      `(${networkErr?.message ?? 'Failed to fetch'})`,
+    )
+  }
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: 'Network error' }))
+    const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }))
     if (res.status === 401) {
       throw new UnauthorizedError(err.detail || 'Your session has expired. Please log in again.')
     }
@@ -134,12 +156,18 @@ export async function* streamChat(params: {
   message: string
   document_ids?: string[]
 }): AsyncGenerator<StreamEvent> {
-  const res = await fetch(`${API_BASE}/chat`, {
-    method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ ...params, stream: true }),
-  })
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/chat`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...params, stream: true }),
+    })
+  } catch (networkErr: any) {
+    yield { type: 'error', detail: `Cannot reach the server. (${networkErr?.message ?? 'Failed to fetch'})` }
+    return
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Chat request failed' }))
     if (res.status === 401) {
@@ -206,11 +234,16 @@ export async function uploadDocument(file: File, conversationId?: string): Promi
   const form = new FormData()
   form.append('file', file)
   if (conversationId) form.append('conversation_id', conversationId)
-  const res = await fetch(`${API_BASE}/documents/upload`, {
-    method: 'POST',
-    credentials: 'include',
-    body: form,
-  })
+  let res: Response
+  try {
+    res = await fetch(`${API_BASE}/documents/upload`, {
+      method: 'POST',
+      credentials: 'include',
+      body: form,
+    })
+  } catch (networkErr: any) {
+    throw new Error(`Cannot reach the server. (${networkErr?.message ?? 'Failed to fetch'})`)
+  }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Upload failed' }))
     if (res.status === 401) {
