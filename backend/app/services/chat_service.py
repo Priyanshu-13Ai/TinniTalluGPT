@@ -36,16 +36,55 @@ async def get_or_create_conversation(
                 raise HTTPException(status_code=403, detail="Not authorized to access this conversation.")
             return conv
         logger.warning(
-            "Conversation %s not found for user %s (e.g. deleted or DB reset); creating a new conversation.",
+            "Conversation %s not found for user %s (e.g. DB reset); restoring conversation checkpoint.",
             conversation_id,
             user_id,
         )
+        conv = Conversation(id=conversation_id, user_id=user_id, title="New Conversation")
+        db.add(conv)
+        await db.commit()
+        await db.refresh(conv)
+        return conv
 
     conv = Conversation(id=str(uuid.uuid4()), user_id=user_id, title="New Conversation")
     db.add(conv)
     await db.commit()
     await db.refresh(conv)
     return conv
+
+
+async def _restore_checkpoint_history(
+    conv: Conversation,
+    history_msgs: list[Message],
+    fallback_history: Optional[list],
+    db: AsyncSession,
+) -> list[Message]:
+    """If DB has no messages for this conversation but client sent checkpoint history, restore it."""
+    if history_msgs or not fallback_history:
+        return history_msgs
+
+    restored: list[Message] = []
+    for item in fallback_history[-MAX_HISTORY_MESSAGES:]:
+        role = getattr(item, "role", None) or (item.get("role") if isinstance(item, dict) else None)
+        content = getattr(item, "content", None) or (item.get("content") if isinstance(item, dict) else None)
+        if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+            msg = Message(
+                id=str(uuid.uuid4()),
+                conversation_id=conv.id,
+                role=role,
+                content=content,
+            )
+            db.add(msg)
+            restored.append(msg)
+
+    if restored:
+        first_user = next((m.content for m in restored if m.role == "user"), "")
+        if first_user and conv.title == "New Conversation":
+            conv.title = first_user[:45].strip()
+        await db.commit()
+        logger.info("Restored %d checkpoint messages for conversation %s", len(restored), conv.id)
+
+    return restored
 
 
 async def _validate_user_documents(document_ids: list[str], user_id: str, db: AsyncSession) -> list[str]:
@@ -103,6 +142,7 @@ async def process_chat(
     user_message: str,
     document_ids: list[str],
     db: AsyncSession,
+    fallback_history: Optional[list] = None,
 ) -> tuple[Conversation, str, list[SourceReference], str]:
     """
     Full chat pipeline. Returns (conversation, assistant_text, sources, intent).
@@ -112,11 +152,11 @@ async def process_chat(
     owned_doc_ids = await _validate_user_documents(document_ids, user_id, db)
     llm = get_llm_service()
 
-    # Load message history
+    # Load message history (or restore from client checkpoint if DB was reset)
     result = await db.execute(
         select(Message).where(Message.conversation_id == conv.id).order_by(Message.created_at)
     )
-    history_msgs = result.scalars().all()
+    history_msgs = await _restore_checkpoint_history(conv, result.scalars().all(), fallback_history, db)
 
     # Detect intent
     recent_intents = [m.intent for m in history_msgs if m.intent]
@@ -205,6 +245,7 @@ async def stream_chat(
     user_message: str,
     document_ids: list[str],
     db: AsyncSession,
+    fallback_history: Optional[list] = None,
 ) -> AsyncIterator[dict]:
     """
     Streaming chat pipeline. Yields dicts:
@@ -219,7 +260,7 @@ async def stream_chat(
     result = await db.execute(
         select(Message).where(Message.conversation_id == conv.id).order_by(Message.created_at)
     )
-    history_msgs = result.scalars().all()
+    history_msgs = await _restore_checkpoint_history(conv, result.scalars().all(), fallback_history, db)
 
     recent_intents = [m.intent for m in history_msgs if m.intent]
     intent = await llm.detect_intent(user_message, bool(owned_doc_ids), recent_intents)

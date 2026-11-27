@@ -40,6 +40,7 @@ class ChatRequest(BaseModel):
     conversation_id: Optional[str] = None
     message: str = Field(..., min_length=1, max_length=32000)
     document_ids: list[str] = Field(default_factory=list)
+    history: list[ChatMessage] = Field(default_factory=list)
     stream: bool = True
 
 

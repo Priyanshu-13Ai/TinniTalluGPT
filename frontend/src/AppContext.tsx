@@ -251,11 +251,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     let conversationId = activeConversationId
     let sources: SourceReference[] = []
 
+    const recentHistory = messages
+      .filter(m => !m.streaming && m.content.trim() && (m.role === 'user' || m.role === 'assistant'))
+      .slice(-10)
+      .map(m => ({ role: m.role, content: m.content }))
+
     try {
       for await (const event of streamChat({
         conversation_id: conversationId || undefined,
         message: text,
         document_ids: activeDocumentIds,
+        history: recentHistory,
       })) {
         if (event.type === 'meta') {
           conversationId = event.conversation_id

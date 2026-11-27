@@ -210,6 +210,7 @@ export async function* streamChat(params: {
   conversation_id?: string
   message: string
   document_ids?: string[]
+  history?: { role: string; content: string }[]
 }): AsyncGenerator<StreamEvent> {
   let res: Response
   try {

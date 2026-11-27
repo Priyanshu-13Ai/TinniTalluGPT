@@ -56,7 +56,9 @@ async def chat(
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
 
     if request.conversation_id:
-        await _get_owned_conversation(request.conversation_id, current_user, db)
+        existing = await db.get(Conversation, request.conversation_id)
+        if existing and existing.user_id != current_user.id:
+            raise HTTPException(status_code=403, detail="Not authorized to access this conversation.")
 
     if request.stream:
         async def event_stream():
@@ -67,6 +69,7 @@ async def chat(
                     user_message=request.message,
                     document_ids=request.document_ids,
                     db=db,
+                    fallback_history=request.history,
                 ):
                     yield f"data: {json.dumps(event)}\n\n"
             except HTTPException as exc:
@@ -85,6 +88,7 @@ async def chat(
         user_message=request.message,
         document_ids=request.document_ids,
         db=db,
+        fallback_history=request.history,
     )
     return ChatResponse(
         conversation_id=conv.id,
