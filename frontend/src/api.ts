@@ -6,10 +6,14 @@
 const API_ROOT = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 const API_BASE = API_ROOT ? `${API_ROOT}/api` : '/api'
 
+if (import.meta.env.DEV) {
+  console.info('[TinniTalluGPT] API_BASE =', API_BASE)
+}
 if (!API_ROOT && import.meta.env.PROD) {
   console.error(
     '[TinniTalluGPT] VITE_API_URL is not set! ' +
-    'Set it to your Render backend URL in Vercel environment variables.',
+    'Set it to your Render backend URL in Vercel environment variables. ' +
+    'All API calls will fail in production without this.',
   )
 }
 

@@ -34,8 +34,20 @@ async def lifespan(app: FastAPI):
     logger.info("Database initialized. Upload dir: %s", settings.upload_dir)
     if not settings.groq_api_key:
         logger.warning("⚠  GROQ_API_KEY is not set. Chat features will not work.")
-    if settings.app_env == "production" and settings.secret_key == "change-me-to-a-random-secret":
-        logger.warning("⚠  SECRET_KEY is using the insecure default value in production!")
+    if settings.secret_key == "change-me-to-a-random-secret":
+        logger.error(
+            "🚨 CRITICAL: SECRET_KEY is set to the insecure default value! "
+            "Every server restart will invalidate ALL existing user sessions because the "
+            "token signature key changes. Set SECRET_KEY to a stable random value in "
+            "Render > Environment Variables. Generate one with: "
+            "python -c \"import secrets; print(secrets.token_hex(32))\""
+        )
+    if settings.app_env == "production":
+        logger.info(
+            "Production mode — CORS origins: %s | Session TTL: %dh",
+            settings.allowed_origins_list,
+            settings.session_expire_hours,
+        )
     yield
     logger.info("Shutting down TinniTalluGPT backend.")
 

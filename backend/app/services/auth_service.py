@@ -19,7 +19,11 @@ from app.models.database import get_db
 from app.models.tables import User
 
 logger = logging.getLogger(__name__)
-settings = get_settings()
+# NOTE: Do NOT cache settings as a module-level variable — always call get_settings()
+# so that SECRET_KEY is read from the environment at token creation/verification time.
+# A module-level `settings = get_settings()` would bake in the value at import time,
+# which causes all tokens to be invalid after a cold start if SECRET_KEY wasn't yet
+# available in the env at import time.
 
 SESSION_COOKIE_NAME = "tinnitallugpt_session"
 
@@ -51,10 +55,11 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
 
 def _get_configured_password(username: str) -> str:
+    s = get_settings()
     if username == "priyanshu":
-        return settings.priyanshu_password
+        return s.priyanshu_password
     if username == "vivek":
-        return settings.vivek_password
+        return s.vivek_password
     return ""
 
 
@@ -91,36 +96,54 @@ async def seed_fixed_users(db: AsyncSession) -> None:
 
     await db.commit()
 
-
 def create_session_token(user_id: str) -> str:
     """Create a signed session token containing user_id and expiration timestamp."""
-    exp = int(time.time()) + settings.session_expire_hours * 3600
+    s = get_settings()
+    if not s.secret_key or s.secret_key == "change-me-to-a-random-secret":
+        logger.error(
+            "SECRET_KEY is not set or is using the insecure default! "
+            "Sessions will not survive server restarts. "
+            "Set SECRET_KEY in Render environment variables."
+        )
+    exp = int(time.time()) + s.session_expire_hours * 3600
     payload = json.dumps({"uid": user_id, "exp": exp}, separators=(",", ":")).encode("utf-8")
     payload_b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
-    sig = hmac.new(settings.secret_key.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    sig = hmac.new(s.secret_key.encode("utf-8"), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()
+    logger.info("Created session token for user %s, expires in %dh", user_id, s.session_expire_hours)
     return f"{payload_b64}.{sig}"
 
 
 def verify_session_token(token: str) -> Optional[str]:
     """Verify signed session token and return user_id if valid and unexpired."""
+    s = get_settings()
     if not token or "." not in token:
+        logger.debug("Token verification failed: empty or malformed token")
         return None
     try:
         payload_b64, sig = token.rsplit(".", 1)
         expected_sig = hmac.new(
-            settings.secret_key.encode("utf-8"),
+            s.secret_key.encode("utf-8"),
             payload_b64.encode("ascii"),
             hashlib.sha256,
         ).hexdigest()
         if not hmac.compare_digest(sig, expected_sig):
+            logger.warning(
+                "Token signature mismatch — likely caused by a SECRET_KEY change "
+                "(e.g. Render restart with a different/unset SECRET_KEY). "
+                "User must log in again."
+            )
             return None
         padded = payload_b64 + "=" * (-len(payload_b64) % 4)
         data = json.loads(base64.urlsafe_b64decode(padded).decode("utf-8"))
-        if int(data.get("exp", 0)) < int(time.time()):
+        exp = int(data.get("exp", 0))
+        now = int(time.time())
+        if exp < now:
+            logger.info("Token expired at %d, now is %d (delta: %ds)", exp, now, now - exp)
             return None
         uid = data.get("uid")
         return uid if isinstance(uid, str) and uid else None
-    except Exception:
+    except Exception as exc:
+        logger.warning("Token verification exception: %s", exc)
         return None
 
 
@@ -128,13 +151,23 @@ async def get_current_user(request: Request, db: AsyncSession = Depends(get_db))
     """FastAPI dependency that resolves the authenticated user from the HTTP-only cookie."""
     token = request.cookies.get(SESSION_COOKIE_NAME)
     if not token:
-        raise HTTPException(status_code=401, detail="Your session has expired. Please log in again.")
+        logger.info(
+            "Auth failed: no '%s' cookie on %s %s (origin: %s)",
+            SESSION_COOKIE_NAME,
+            request.method,
+            request.url.path,
+            request.headers.get("origin", "unknown"),
+        )
+        raise HTTPException(status_code=401, detail="Not authenticated. Please log in.")
 
     user_id = verify_session_token(token)
     if not user_id:
+        # Already logged at WARNING level inside verify_session_token
         raise HTTPException(status_code=401, detail="Your session has expired. Please log in again.")
 
     user = await db.get(User, user_id)
     if not user:
+        logger.warning("Auth failed: token had valid uid=%s but user not found in DB", user_id)
         raise HTTPException(status_code=401, detail="Your session has expired. Please log in again.")
+
     return user

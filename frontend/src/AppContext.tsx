@@ -90,8 +90,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const handleAuthFailure = useCallback((err: unknown) => {
     if (err instanceof UnauthorizedError) {
+      console.info('[TinniTalluGPT] 401 Unauthorized — clearing session:', (err as Error).message)
       resetClientSessionState()
-      setAuthError(err.message)
+      setAuthError((err as Error).message)
       return true
     }
     return false
@@ -155,9 +156,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setCurrentUser(user)
         setProfile(user)
         await Promise.all([loadConversations(), loadDocuments()])
-      } catch {
+      } catch (err: any) {
         if (!active) return
         resetClientSessionState()
+        // Only show "session expired" if the backend explicitly returned 401.
+        // A network error (server unreachable, CORS, cold start) must NOT be
+        // shown as "session expired" — it confuses users into thinking they
+        // need to log in when the real problem is connectivity.
+        if (err instanceof UnauthorizedError) {
+          setAuthError(err.message)
+        } else if (err?.message?.includes('Cannot reach the server')) {
+          // Network/CORS error on startup — don't set authError, just let them log in fresh
+          console.warn('[TinniTalluGPT] Could not restore session (server unreachable):', err.message)
+        }
+        // Any other unexpected error — silent, user just sees the login screen
       } finally {
         if (active) setAuthChecking(false)
       }
@@ -167,13 +179,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const loginUser = useCallback(async (username: string, password: string) => {
     setAuthError(null)
-    const { user } = await apiLogin(username, password)
-    setCurrentUser(user)
-    setProfile(user)
-    setActiveConversationId(null)
-    setMessages([])
-    setActiveDocumentIds([])
-    await loadUserWorkspace()
+    try {
+      const { user } = await apiLogin(username, password)
+      setCurrentUser(user)
+      setProfile(user)
+      setActiveConversationId(null)
+      setMessages([])
+      setActiveDocumentIds([])
+      await loadUserWorkspace()
+    } catch (err: any) {
+      // Re-throw so LoginScreen can display the actual error message
+      throw err
+    }
   }, [loadUserWorkspace])
 
   const logoutUser = useCallback(async () => {
