@@ -279,7 +279,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
           setMessages(prev =>
             prev.map(m =>
               m.id === tempAssistantId
-                ? { ...m, streaming: false, sources }
+                ? { ...m, content: event.content ?? m.content, streaming: false, sources }
                 : m,
             ),
           )

@@ -203,7 +203,7 @@ export const getMe = (): Promise<AuthUser> =>
 export type StreamEvent =
   | { type: 'meta'; conversation_id: string; intent: string; sources: SourceReference[] }
   | { type: 'chunk'; content: string }
-  | { type: 'done'; conversation_id: string }
+  | { type: 'done'; conversation_id: string; content?: string }
   | { type: 'error'; detail: string }
 
 export async function* streamChat(params: {

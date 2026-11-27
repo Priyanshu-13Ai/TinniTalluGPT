@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { oneLight, oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import { Message, SourceReference } from '../api'
+import { normalizeAiResponse } from '../utils/normalizeResponse'
 
 interface Props {
   message: Message
@@ -100,7 +101,7 @@ export function MessageBubble({ message, isDark }: Props) {
                   },
                 }}
               >
-                {message.content}
+                {normalizeAiResponse(message.content)}
               </ReactMarkdown>
               {message.streaming && (
                 <span style={{ display: 'inline-block', width: 2, height: 16, background: 'currentColor', marginLeft: 2, verticalAlign: 'middle', animation: 'pulse 0.8s ease-in-out infinite' }} />

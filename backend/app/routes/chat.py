@@ -20,6 +20,7 @@ from app.schemas.schemas import (
 )
 from app.services.auth_service import get_current_user
 from app.services.chat_service import process_chat, stream_chat
+from app.services.response_sanitizer import sanitize_ai_response
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["chat"])
@@ -166,7 +167,7 @@ async def get_conversation(
             MessageOut(
                 id=m.id,
                 role=m.role,
-                content=m.content,
+                content=sanitize_ai_response(m.content) if m.role == "assistant" else m.content,
                 intent=m.intent,
                 created_at=m.created_at,
             )

@@ -15,6 +15,7 @@ from app.models.tables import Conversation, Message, Document
 from app.schemas.schemas import SourceReference
 from app.services.llm_service import get_llm_service
 from app.services.document_service import retrieve_relevant_chunks, build_context_string
+from app.services.response_sanitizer import sanitize_ai_response
 from app.prompts.templates import SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
@@ -209,8 +210,9 @@ async def process_chat(
     )
     messages.append({"role": "user", "content": final_user_content})
 
-    # LLM call
-    response_text = await llm.complete(messages)
+    # LLM call + centralized sanitization
+    raw_response_text = await llm.complete(messages)
+    response_text = sanitize_ai_response(raw_response_text)
 
     # Save messages
     user_msg = Message(
@@ -320,6 +322,8 @@ async def stream_chat(
         full_response += chunk
         yield {"type": "chunk", "content": chunk}
 
+    sanitized_response = sanitize_ai_response(full_response)
+
     # Save complete messages after streaming completes
     user_msg = Message(
         id=str(uuid.uuid4()),
@@ -332,7 +336,7 @@ async def stream_chat(
         id=str(uuid.uuid4()),
         conversation_id=conv.id,
         role="assistant",
-        content=full_response,
+        content=sanitized_response,
         intent=intent,
     )
     db.add(user_msg)
@@ -343,4 +347,4 @@ async def stream_chat(
         conv.title = await _generate_title(user_message)
 
     await db.commit()
-    yield {"type": "done", "conversation_id": conv.id}
+    yield {"type": "done", "conversation_id": conv.id, "content": sanitized_response}
