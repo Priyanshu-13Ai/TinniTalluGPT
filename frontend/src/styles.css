@@ -760,6 +760,30 @@
   50%       { box-shadow: 0 0 0 7px rgba(239,68,68,0); }
 }
 
+/* ── Stale document warning ──────────────── */
+.stale-doc-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 13px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-md);
+  background: #fff7ed;
+  border: 1px solid #fed7aa;
+  color: #c2410c;
+  font-size: 12.5px;
+  line-height: 1.5;
+  animation: fadeIn 0.2s ease;
+}
+
+[data-theme="dark"] .stale-doc-warning {
+  background: #2d1a0a;
+  border-color: #92400e;
+  color: #fb923c;
+}
+
+.stale-doc-warning svg { flex-shrink: 0; margin-top: 1px; }
+
 /* ── File chips ──────────────────────────── */
 .file-chips {
   display: flex;

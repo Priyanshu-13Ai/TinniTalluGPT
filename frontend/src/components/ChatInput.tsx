@@ -1,6 +1,7 @@
 import { useRef, useEffect, useState, KeyboardEvent, useCallback } from 'react'
-import { ArrowUp, Paperclip, Mic, Square } from 'lucide-react'
+import { ArrowUp, Paperclip, Mic, Square, AlertTriangle } from 'lucide-react'
 import { useApp } from '../AppContext'
+import { listDocuments } from '../api'
 
 interface Props {
   onSend: (text: string) => void
@@ -37,6 +38,24 @@ export function ChatInput({ onSend, disabled }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
+
+  // Track which doc IDs exist on the server right now
+  const [serverDocIds, setServerDocIds] = useState<Set<string> | null>(null)
+
+  // On mount, verify that documents shown in the sidebar still exist on the backend.
+  // If Render restarted (SQLite wipe), the doc IDs will be absent from the server list.
+  useEffect(() => {
+    let active = true
+    listDocuments()
+      .then(serverDocs => {
+        if (!active) return
+        setServerDocIds(new Set(serverDocs.map(d => d.id)))
+      })
+      .catch(() => {
+        // Network error — can't verify, skip the warning
+      })
+    return () => { active = false }
+  }, [])
 
   // Auto-resize textarea
   useEffect(() => {
@@ -182,10 +201,23 @@ export function ChatInput({ onSend, disabled }: Props) {
 
   const relevantDocs = documents.filter(d => d.status !== 'failed').slice(0, 5)
   const displayValue = interimText ? `${text}${text && !text.endsWith(' ') ? ' ' : ''}${interimText}` : text
+  // A doc is stale if we've already fetched the server list and the doc isn't in it
+  const isStaleDoc = (docId: string) => serverDocIds !== null && !serverDocIds.has(docId)
+  const hasStaleDoc = relevantDocs.some(d => isStaleDoc(d.id))
 
   return (
     <div className="chat-input-area">
       <div className="chat-input-container">
+        {/* Stale document warning — shown when server restarted and wiped the DB */}
+        {hasStaleDoc && (
+          <div className="stale-doc-warning">
+            <AlertTriangle size={13} />
+            <span>
+              Your document session expired (server restarted). Please re-upload the PDF to use it again.
+            </span>
+          </div>
+        )}
+
         {/* Voice error banner */}
         {voiceError && (
           <div className="voice-error-banner">
@@ -218,25 +250,27 @@ export function ChatInput({ onSend, disabled }: Props) {
             {relevantDocs.map(doc => (
               <div
                 key={doc.id}
-                className={`file-chip ${doc.status}`}
+                className={`file-chip ${isStaleDoc(doc.id) ? 'failed' : doc.status}`}
                 onClick={() => toggleDocumentActive(doc.id)}
                 title={
-                  activeDocumentIds.includes(doc.id)
+                  isStaleDoc(doc.id)
+                    ? 'Session expired — re-upload this file'
+                    : activeDocumentIds.includes(doc.id)
                     ? 'Click to deactivate for this chat'
                     : 'Click to use in this chat'
                 }
                 style={{
                   cursor: 'pointer',
-                  outline: activeDocumentIds.includes(doc.id) ? '2px solid currentColor' : 'none',
+                  outline: !isStaleDoc(doc.id) && activeDocumentIds.includes(doc.id) ? '2px solid currentColor' : 'none',
                   outlineOffset: '1px',
                 }}
               >
-                <span>📄</span>
+                <span>{isStaleDoc(doc.id) ? '⚠️' : '📄'}</span>
                 <span style={{ maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {doc.filename}
                 </span>
                 <span style={{ fontSize: 10 }}>
-                  {doc.status === 'processing' ? '⏳' : doc.status === 'ready' ? '✓' : '✗'}
+                  {isStaleDoc(doc.id) ? '!' : doc.status === 'processing' ? '⏳' : doc.status === 'ready' ? '✓' : '✗'}
                 </span>
                 <span
                   className="file-chip-remove"
