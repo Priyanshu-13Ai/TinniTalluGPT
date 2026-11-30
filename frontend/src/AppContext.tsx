@@ -119,6 +119,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const convs = await listConversations()
       setConversations(convs)
+      // Auto-reset stale activeConversationId (e.g. after backend DB reset on Render restart)
+      setActiveConversationId(prev => {
+        if (prev && !convs.find(c => c.id === prev)) {
+          // The active conversation no longer exists on the server — reset silently
+          setMessages([])
+          setError(null)
+          return null
+        }
+        return prev
+      })
     } catch (err) {
       handleAuthFailure(err)
     }
@@ -211,7 +221,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const conv = await getConversation(id)
       setMessages(conv.messages || [])
     } catch (err: any) {
-      if (!handleAuthFailure(err)) {
+      if (handleAuthFailure(err)) return
+      // Conversation no longer exists on server (DB reset / Render restart) —
+      // remove it from the sidebar silently and start a fresh chat.
+      const isGone = err.message?.includes('not found') || err.message?.includes('404') || err.message?.includes('410')
+      if (isGone) {
+        setConversations(prev => prev.filter(c => c.id !== id))
+        setActiveConversationId(null)
+        setMessages([])
+        setError(null)
+      } else {
         setError(err.message || 'Failed to load conversation.')
       }
     } finally {
@@ -249,6 +268,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setMessages(prev => [...prev, tempUserMsg, tempAssistantMsg])
 
     let conversationId = activeConversationId
+    // If the stored conversationId is no longer in our conversations list (stale after
+    // a Render DB reset), treat this as a brand-new conversation so the backend
+    // creates a fresh one instead of returning "Conversation not found."
+    if (conversationId && !conversations.find(c => c.id === conversationId)) {
+      conversationId = null
+      setActiveConversationId(null)
+    }
     let sources: SourceReference[] = []
 
     const recentHistory = messages
@@ -301,7 +327,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsSending(false)
     }
-  }, [activeConversationId, activeDocumentIds, isSending, loadConversations, handleAuthFailure])
+  }, [activeConversationId, activeDocumentIds, conversations, isSending, loadConversations, handleAuthFailure])
 
   const deleteConv = useCallback(async (id: string) => {
     try {

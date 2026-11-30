@@ -3,8 +3,10 @@ import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { oneLight, oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import { Copy, Check } from 'lucide-react'
 import { Message, SourceReference } from '../api'
 import { normalizeAiResponse } from '../utils/normalizeResponse'
+import { Logo } from './Logo'
 
 interface Props {
   message: Message
@@ -34,13 +36,13 @@ function SourceChips({ sources }: { sources: SourceReference[] }) {
         <div
           style={{
             marginTop: 8,
-            padding: '10px 12px',
-            borderRadius: 8,
+            padding: '10px 13px',
+            borderRadius: 10,
             background: 'var(--bg-secondary)',
             border: '1px solid var(--border)',
             fontSize: 12.5,
             color: 'var(--text-secondary)',
-            lineHeight: 1.5,
+            lineHeight: 1.55,
             whiteSpace: 'pre-wrap',
           }}
         >
@@ -64,6 +66,26 @@ function TypingIndicator() {
   )
 }
 
+function CopyButton({ content }: { content: string }) {
+  const [copied, setCopied] = useState(false)
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(content)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1800)
+    } catch {/* ignore */}
+  }
+  return (
+    <button
+      className="msg-action-btn"
+      onClick={handleCopy}
+      title={copied ? 'Copied!' : 'Copy response'}
+    >
+      {copied ? <Check size={13} style={{ color: 'var(--success)' }} /> : <Copy size={13} />}
+    </button>
+  )
+}
+
 export function MessageBubble({ message, isDark }: Props) {
   const isUser = message.role === 'user'
   const codeStyle = isDark ? oneDark : oneLight
@@ -71,8 +93,13 @@ export function MessageBubble({ message, isDark }: Props) {
   return (
     <div className={`message-row ${isUser ? 'user' : 'assistant'}`}>
       <div className={`message-avatar ${isUser ? 'user' : 'assistant'}`}>
-        {isUser ? 'U' : 'T'}
+        {isUser ? (
+          'U'
+        ) : (
+          <Logo size={18} />
+        )}
       </div>
+
       <div className="message-content">
         <div className={`message-bubble ${isUser ? 'user' : 'assistant'}`}>
           {isUser ? (
@@ -104,11 +131,30 @@ export function MessageBubble({ message, isDark }: Props) {
                 {normalizeAiResponse(message.content)}
               </ReactMarkdown>
               {message.streaming && (
-                <span style={{ display: 'inline-block', width: 2, height: 16, background: 'currentColor', marginLeft: 2, verticalAlign: 'middle', animation: 'pulse 0.8s ease-in-out infinite' }} />
+                <span
+                  style={{
+                    display: 'inline-block',
+                    width: 2,
+                    height: 15,
+                    background: 'var(--accent)',
+                    marginLeft: 2,
+                    verticalAlign: 'middle',
+                    animation: 'pulse 0.8s ease-in-out infinite',
+                    borderRadius: 1,
+                  }}
+                />
               )}
             </div>
           )}
         </div>
+
+        {/* Action buttons for assistant messages */}
+        {!isUser && !message.streaming && message.content && (
+          <div className="message-actions">
+            <CopyButton content={message.content} />
+          </div>
+        )}
+
         {!isUser && message.sources && message.sources.length > 0 && (
           <SourceChips sources={message.sources} />
         )}
