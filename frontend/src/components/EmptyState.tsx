@@ -20,10 +20,6 @@ export function EmptyState({ onPrompt }: Props) {
         <Logo size={160} />
       </div>
 
-      <h1 className="empty-title">
-        How can <span>TINNI.AI</span> help?
-      </h1>
-
       <p className="empty-subtitle">
         Your intelligent AI assistant — ask anything, anytime.
       </p>
