@@ -1,7 +1,6 @@
 import { useRef, useEffect, useState, KeyboardEvent, useCallback } from 'react'
-import { ArrowUp, Paperclip, Mic, Square, AlertTriangle } from 'lucide-react'
+import { ArrowUp, Paperclip, Mic, Square, AlertTriangle, RotateCcw } from 'lucide-react'
 import { useApp } from '../AppContext'
-import { listDocuments } from '../api'
 
 interface Props {
   onSend: (text: string) => void
@@ -27,7 +26,7 @@ function getSpeechRecognition(): (new () => SpeechRecognitionInstance) | null {
 }
 
 export function ChatInput({ onSend, disabled }: Props) {
-  const { documents, activeDocumentIds, toggleDocumentActive, uploadDoc, removeDoc, isSending } = useApp()
+  const { documents, activeDocumentIds, toggleDocumentActive, uploadDoc, retryDoc, removeDoc, isSending } = useApp()
   const [text, setText] = useState('')
   const [uploading, setUploading] = useState(false)
   const [isListening, setIsListening] = useState(false)
@@ -38,24 +37,6 @@ export function ChatInput({ onSend, disabled }: Props) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null)
-
-  // Track which doc IDs exist on the server right now
-  const [serverDocIds, setServerDocIds] = useState<Set<string> | null>(null)
-
-  // On mount, verify that documents shown in the sidebar still exist on the backend.
-  // If Render restarted (SQLite wipe), the doc IDs will be absent from the server list.
-  useEffect(() => {
-    let active = true
-    listDocuments()
-      .then(serverDocs => {
-        if (!active) return
-        setServerDocIds(new Set(serverDocs.map(d => d.id)))
-      })
-      .catch(() => {
-        // Network error — can't verify, skip the warning
-      })
-    return () => { active = false }
-  }, [])
 
   // Auto-resize textarea
   useEffect(() => {
@@ -182,10 +163,7 @@ export function ChatInput({ onSend, disabled }: Props) {
     e.target.value = ''
     setUploading(true)
     try {
-      const doc = await uploadDoc(file)
-      if (!activeDocumentIds.includes(doc.id)) {
-        toggleDocumentActive(doc.id)
-      }
+      await uploadDoc(file)
     } catch (err: any) {
       alert(err.message || 'Upload failed')
     } finally {
@@ -199,22 +177,29 @@ export function ChatInput({ onSend, disabled }: Props) {
     return `${m}:${s < 10 ? '0' : ''}${s}`
   }
 
-  const relevantDocs = documents.filter(d => d.status !== 'failed').slice(0, 5)
+  const relevantDocs = documents.slice(0, 5)
+  const failedDocs = relevantDocs.filter(d => d.status === 'failed')
   const displayValue = interimText ? `${text}${text && !text.endsWith(' ') ? ' ' : ''}${interimText}` : text
-  // A doc is stale if we've already fetched the server list and the doc isn't in it
-  const isStaleDoc = (docId: string) => serverDocIds !== null && !serverDocIds.has(docId)
-  const hasStaleDoc = relevantDocs.some(d => isStaleDoc(d.id))
 
   return (
     <div className="chat-input-area">
       <div className="chat-input-container">
-        {/* Stale document warning — shown when server restarted and wiped the DB */}
-        {hasStaleDoc && (
+        {/* Failed document banner with actual backend error and Retry action */}
+        {failedDocs.length > 0 && (
           <div className="stale-doc-warning">
             <AlertTriangle size={13} />
-            <span>
-              Your document session expired (server restarted). Please re-upload the PDF to use it again.
+            <span style={{ flex: 1 }}>
+              {failedDocs[0].filename}: {failedDocs[0].error_message || 'Document processing failed.'}
             </span>
+            <button
+              type="button"
+              className="voice-stop-pill"
+              onClick={() => retryDoc(failedDocs[0].id)}
+              title="Retry processing"
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}
+            >
+              <RotateCcw size={11} /> Retry
+            </button>
           </div>
         )}
 
@@ -247,39 +232,55 @@ export function ChatInput({ onSend, disabled }: Props) {
         {/* File chips */}
         {relevantDocs.length > 0 && (
           <div className="file-chips">
-            {relevantDocs.map(doc => (
-              <div
-                key={doc.id}
-                className={`file-chip ${isStaleDoc(doc.id) ? 'failed' : doc.status}`}
-                onClick={() => toggleDocumentActive(doc.id)}
-                title={
-                  isStaleDoc(doc.id)
-                    ? 'Session expired — re-upload this file'
-                    : activeDocumentIds.includes(doc.id)
-                    ? 'Click to deactivate for this chat'
-                    : 'Click to use in this chat'
-                }
-                style={{
-                  cursor: 'pointer',
-                  outline: !isStaleDoc(doc.id) && activeDocumentIds.includes(doc.id) ? '2px solid currentColor' : 'none',
-                  outlineOffset: '1px',
-                }}
-              >
-                <span>{isStaleDoc(doc.id) ? '⚠️' : '📄'}</span>
-                <span style={{ maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {doc.filename}
-                </span>
-                <span style={{ fontSize: 10 }}>
-                  {isStaleDoc(doc.id) ? '!' : doc.status === 'processing' ? '⏳' : doc.status === 'ready' ? '✓' : '✗'}
-                </span>
-                <span
-                  className="file-chip-remove"
-                  onClick={e => { e.stopPropagation(); removeDoc(doc.id) }}
+            {relevantDocs.map(doc => {
+              const isReady = doc.status === 'ready'
+              const isFailed = doc.status === 'failed'
+              const isActive = isReady && activeDocumentIds.includes(doc.id)
+              return (
+                <div
+                  key={doc.id}
+                  className={`file-chip ${doc.status}`}
+                  onClick={() => { if (isReady) toggleDocumentActive(doc.id) }}
+                  title={
+                    isFailed
+                      ? doc.error_message || 'Processing failed — click Retry or remove'
+                      : doc.status === 'processing'
+                      ? 'Processing document...'
+                      : isActive
+                      ? 'Click to deactivate for this chat'
+                      : 'Click to use in this chat'
+                  }
+                  style={{
+                    cursor: isReady ? 'pointer' : 'default',
+                    outline: isActive ? '2px solid currentColor' : 'none',
+                    outlineOffset: '1px',
+                  }}
                 >
-                  ×
-                </span>
-              </div>
-            ))}
+                  <span>{isFailed ? '⚠️' : '📄'}</span>
+                  <span style={{ maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {doc.filename}
+                  </span>
+                  <span style={{ fontSize: 10 }}>
+                    {doc.status === 'processing' ? '⏳' : isReady ? '✓' : '✗'}
+                  </span>
+                  {isFailed && (
+                    <span
+                      className="file-chip-remove"
+                      title="Retry processing"
+                      onClick={e => { e.stopPropagation(); retryDoc(doc.id) }}
+                    >
+                      <RotateCcw size={11} />
+                    </span>
+                  )}
+                  <span
+                    className="file-chip-remove"
+                    onClick={e => { e.stopPropagation(); removeDoc(doc.id) }}
+                  >
+                    ×
+                  </span>
+                </div>
+              )
+            })}
           </div>
         )}
 

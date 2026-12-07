@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.models.database import AsyncSessionLocal, init_db
 from app.routes import auth, chat, documents, tools, profile
 from app.services.auth_service import seed_fixed_users
+from app.services.document_service import recover_stale_processing_documents
 
 logging.basicConfig(
     level=logging.INFO,
@@ -28,6 +29,9 @@ async def lifespan(app: FastAPI):
     await init_db()
     async with AsyncSessionLocal() as db:
         await seed_fixed_users(db)
+        recovered = await recover_stale_processing_documents(db)
+        if recovered:
+            logger.info("Recovered %d stale processing document(s) on startup.", recovered)
     # Ensure upload directory exists
     os.makedirs(settings.upload_dir, exist_ok=True)
     os.makedirs(settings.chroma_db_path, exist_ok=True)

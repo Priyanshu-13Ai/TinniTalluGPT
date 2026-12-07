@@ -32,7 +32,8 @@ class Settings(BaseSettings):
     upload_dir: str = "./uploads"
     max_file_size_mb: int = 20
 
-    # ChromaDB
+    # ChromaDB (optional; disabled by default so BM25 SQL retrieval is fast and deterministic)
+    enable_chroma: bool = False
     chroma_db_path: str = "./chroma_db"
 
     @property

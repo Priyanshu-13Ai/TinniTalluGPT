@@ -3,7 +3,7 @@ import {
   AuthUser, Conversation, Message, Document, Profile, SourceReference,
   UnauthorizedError, login as apiLogin, logout as apiLogout, getMe,
   listConversations, getConversation, deleteConversation, clearAllConversations,
-  listDocuments, uploadDocument, deleteDocument, deleteAllDocuments,
+  listDocuments, getDocument, uploadDocument, retryDocument, deleteDocument, deleteAllDocuments,
   getProfile, updateProfile, streamChat,
 } from './api'
 
@@ -42,6 +42,7 @@ interface AppActions {
   clearConvs: () => Promise<void>
   loadDocuments: () => Promise<void>
   uploadDoc: (file: File) => Promise<Document>
+  retryDoc: (id: string) => Promise<void>
   removeDoc: (id: string) => Promise<void>
   clearDocs: () => Promise<void>
   toggleDocumentActive: (id: string) => void
@@ -138,6 +139,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const docs = await listDocuments()
       setDocuments(docs)
+      const readySet = new Set(docs.filter(d => d.status === 'ready').map(d => d.id))
+      setActiveDocumentIds(prev => prev.filter(id => readySet.has(id)))
     } catch (err) {
       handleAuthFailure(err)
     }
@@ -352,30 +355,94 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [startNewChat, handleAuthFailure])
 
+  const pollDocumentUntilSettled = useCallback((docId: string) => {
+    const poll = async (attempts = 0) => {
+      if (attempts >= 30) {
+        setDocuments(prev =>
+          prev.map(d =>
+            d.id === docId && d.status === 'processing'
+              ? { ...d, status: 'failed', error_message: 'Processing timed out. Please retry.' }
+              : d,
+          ),
+        )
+        return
+      }
+      await new Promise(r => setTimeout(r, 1000))
+      try {
+        const updated = await getDocument(docId)
+        setDocuments(prev => prev.map(d => (d.id === docId ? updated : d)))
+        if (updated.status === 'processing') {
+          poll(attempts + 1)
+        } else if (updated.status === 'ready') {
+          setActiveDocumentIds(prev => (prev.includes(docId) ? prev : [...prev, docId]))
+        } else if (updated.status === 'failed') {
+          setActiveDocumentIds(prev => prev.filter(id => id !== docId))
+          if (updated.error_message) setError(updated.error_message)
+        }
+      } catch (err: any) {
+        if (handleAuthFailure(err)) return
+        const isNotFound = err?.message?.toLowerCase().includes('not found')
+        setDocuments(prev =>
+          prev.map(d =>
+            d.id === docId
+              ? {
+                  ...d,
+                  status: 'failed',
+                  error_message: isNotFound
+                    ? 'Document record is missing on the server. Please re-upload.'
+                    : err?.message || 'Failed to check document status.',
+                }
+              : d,
+          ),
+        )
+        setActiveDocumentIds(prev => prev.filter(id => id !== docId))
+      }
+    }
+    poll()
+  }, [handleAuthFailure])
+
   const uploadDoc = useCallback(async (file: File): Promise<Document> => {
+    setError(null)
     const doc = await uploadDocument(file, activeConversationId || undefined)
-    setDocuments(prev => [doc, ...prev])
+    setDocuments(prev => [doc, ...prev.filter(d => d.id !== doc.id)])
 
     if (doc.status === 'processing') {
-      const poll = async (attempts = 0) => {
-        if (attempts >= 30) return
-        await new Promise(r => setTimeout(r, 1000))
-        try {
-          const { getDocument } = await import('./api')
-          const updated = await getDocument(doc.id)
-          setDocuments(prev => prev.map(d => (d.id === doc.id ? updated : d)))
-          if (updated.status === 'processing') {
-            poll(attempts + 1)
-          }
-        } catch {
-          // stop polling on error
-        }
-      }
-      poll()
+      pollDocumentUntilSettled(doc.id)
+    } else if (doc.status === 'ready') {
+      setActiveDocumentIds(prev => (prev.includes(doc.id) ? prev : [...prev, doc.id]))
+    } else if (doc.status === 'failed') {
+      setActiveDocumentIds(prev => prev.filter(id => id !== doc.id))
+      if (doc.error_message) setError(doc.error_message)
     }
 
     return doc
-  }, [activeConversationId])
+  }, [activeConversationId, pollDocumentUntilSettled])
+
+  const retryDoc = useCallback(async (id: string) => {
+    setError(null)
+    setDocuments(prev =>
+      prev.map(d => (d.id === id ? { ...d, status: 'processing', error_message: undefined } : d)),
+    )
+    try {
+      const updated = await retryDocument(id)
+      setDocuments(prev => prev.map(d => (d.id === id ? updated : d)))
+      if (updated.status === 'processing') {
+        pollDocumentUntilSettled(id)
+      } else if (updated.status === 'ready') {
+        setActiveDocumentIds(prev => (prev.includes(id) ? prev : [...prev, id]))
+        showToast('Document processed and ready')
+      } else if (updated.status === 'failed' && updated.error_message) {
+        setError(updated.error_message)
+      }
+    } catch (err: any) {
+      if (handleAuthFailure(err)) return
+      const msg = err?.message || 'Retry failed. Please re-upload the file.'
+      setDocuments(prev =>
+        prev.map(d => (d.id === id ? { ...d, status: 'failed', error_message: msg } : d)),
+      )
+      setError(msg)
+    }
+  }, [handleAuthFailure, pollDocumentUntilSettled, showToast])
 
   const removeDoc = useCallback(async (id: string) => {
     try {
@@ -422,7 +489,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setTheme, toggleSidebar, setSidebarOpen,
         loadConversations, selectConversation, startNewChat, sendMessage,
         deleteConv, clearConvs,
-        loadDocuments, uploadDoc, removeDoc, clearDocs, toggleDocumentActive,
+        loadDocuments, uploadDoc, retryDoc, removeDoc, clearDocs, toggleDocumentActive,
         loadProfile, saveProfile,
         setError,
       }}

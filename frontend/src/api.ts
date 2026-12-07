@@ -281,6 +281,9 @@ export const listDocuments = (): Promise<Document[]> =>
 export const getDocument = (id: string): Promise<Document> =>
   request<Document>(`/documents/${id}`)
 
+export const retryDocument = (id: string): Promise<Document> =>
+  request<Document>(`/documents/${id}/retry`, { method: 'POST' })
+
 export const deleteDocument = (id: string): Promise<void> =>
   request<void>(`/documents/${id}`, { method: 'DELETE' })
 

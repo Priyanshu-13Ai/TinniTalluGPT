@@ -12,6 +12,9 @@ chroma_db/
 *.db
 tinnitallu.db
 *.db-journal
+*.db-wal
+*.db-shm
+*.tsbuildinfo
 node_modules/
 dist/
 .DS_Store
