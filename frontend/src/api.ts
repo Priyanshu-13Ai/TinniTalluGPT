@@ -65,22 +65,29 @@ export class UnauthorizedError extends Error {
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  const target = `${API_BASE}${path}`
+  const fetchInit: RequestInit = {
+    ...options,
+    credentials: 'include',
+    headers: authHeaders({ 'Content-Type': 'application/json', ...(options?.headers as Record<string, string> | undefined) }),
+  }
+
   let res: Response
   try {
-    res = await fetch(`${API_BASE}${path}`, {
-      ...options,
-      credentials: 'include',
-      headers: authHeaders({ 'Content-Type': 'application/json', ...(options?.headers as Record<string, string> | undefined) }),
-    })
-  } catch (networkErr: any) {
-    // Network-level failure (CORS preflight blocked, server unreachable, etc.)
-    const target = `${API_BASE}${path}`
-    console.error('[TinniTalluGPT] Network error reaching', target, networkErr)
-    throw new Error(
-      `Cannot reach the server. ` +
-      `Please check your internet connection or try again in a moment. ` +
-      `(${networkErr?.message ?? 'Failed to fetch'})`,
-    )
+    res = await fetch(target, fetchInit)
+  } catch {
+    // Retry once after 1.5s in case Render free tier is waking up from sleep
+    await new Promise(r => setTimeout(r, 1500))
+    try {
+      res = await fetch(target, fetchInit)
+    } catch (networkErr: any) {
+      console.error('[TINNI.AI] Network error reaching', target, networkErr)
+      throw new Error(
+        `Cannot reach the server (${API_ROOT || 'same-origin'}). ` +
+        `If the server just restarted or is waking up, wait 15 seconds and try again. ` +
+        `(${networkErr?.message ?? 'Failed to fetch'})`,
+      )
+    }
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }))
