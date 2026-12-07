@@ -647,8 +647,8 @@
 }
 
 .send-btn:hover:not(:disabled) {
-  transform: scale(1.1);
-  box-shadow: 0 6px 20px rgba(90,81,245,0.4);
+  background: var(--accent-hover);
+  transform: scale(1.06);
 }
 
 .send-btn:disabled {
@@ -961,8 +961,8 @@
   box-shadow: var(--shadow-accent);
 }
 .primary-btn:hover:not(:disabled) {
+  background: var(--accent-hover);
   transform: translateY(-1px);
-  box-shadow: 0 6px 24px rgba(90,81,245,0.38);
 }
 .primary-btn:disabled {
   opacity: 0.45;
@@ -1006,34 +1006,6 @@
   position: relative;
   overflow: hidden;
 }
-
-/* Decorative background blobs */
-.login-page::before,
-.login-page::after {
-  content: '';
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(80px);
-  opacity: 0.12;
-  pointer-events: none;
-}
-.login-page::before {
-  width: 400px;
-  height: 400px;
-  background: var(--accent);
-  top: -100px;
-  right: -80px;
-}
-.login-page::after {
-  width: 350px;
-  height: 350px;
-  background: var(--accent-2);
-  bottom: -80px;
-  left: -60px;
-}
-
-[data-theme="dark"] .login-page::before,
-[data-theme="dark"] .login-page::after { opacity: 0.18; }
 
 .login-card {
   width: 100%;
