@@ -301,7 +301,6 @@
   justify-content: center;
   margin-bottom: 8px;
   animation: float 4s ease-in-out infinite;
-  filter: drop-shadow(0 8px 24px rgba(90,81,245,0.18));
 }
 
 .empty-title {
