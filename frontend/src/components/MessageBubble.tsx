@@ -4,56 +4,13 @@ import remarkGfm from 'remark-gfm'
 import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
 import { oneLight, oneDark } from 'react-syntax-highlighter/dist/esm/styles/prism'
 import { Copy, Check } from 'lucide-react'
-import { Message, SourceReference } from '../api'
+import { Message } from '../api'
 import { normalizeAiResponse } from '../utils/normalizeResponse'
 import { Logo } from './Logo'
 
 interface Props {
   message: Message
   isDark?: boolean
-}
-
-function SourceChips({ sources }: { sources: SourceReference[] }) {
-  const [selectedIdx, setSelectedIdx] = useState<number | null>(null)
-  if (!sources.length) return null
-  return (
-    <div className="sources-section">
-      <div className="sources-label">Sources</div>
-      <div>
-        {sources.map((s, i) => (
-          <button
-            key={i}
-            type="button"
-            className="source-chip"
-            onClick={() => setSelectedIdx(selectedIdx === i ? null : i)}
-            title="Click to view extracted text"
-          >
-            📄 {s.filename} — Page {s.page_number}
-          </button>
-        ))}
-      </div>
-      {selectedIdx !== null && sources[selectedIdx] && (
-        <div
-          style={{
-            marginTop: 8,
-            padding: '10px 13px',
-            borderRadius: 10,
-            background: 'var(--bg-secondary)',
-            border: '1px solid var(--border)',
-            fontSize: 12.5,
-            color: 'var(--text-secondary)',
-            lineHeight: 1.55,
-            whiteSpace: 'pre-wrap',
-          }}
-        >
-          <div style={{ fontWeight: 600, color: 'var(--text-primary)', marginBottom: 4 }}>
-            {sources[selectedIdx].filename} — Page {sources[selectedIdx].page_number}
-          </div>
-          {sources[selectedIdx].excerpt}
-        </div>
-      )}
-    </div>
-  )
 }
 
 function TypingIndicator() {
@@ -153,10 +110,6 @@ export function MessageBubble({ message, isDark }: Props) {
           <div className="message-actions">
             <CopyButton content={message.content} />
           </div>
-        )}
-
-        {!isUser && message.sources && message.sources.length > 0 && (
-          <SourceChips sources={message.sources} />
         )}
       </div>
     </div>
