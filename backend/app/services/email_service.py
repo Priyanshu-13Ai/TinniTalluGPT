@@ -1,9 +1,9 @@
-"""Email drafting and manipulation service."""
+"""Email drafting and manipulation service powered by LangChain ChatPromptTemplate + ChatGroq."""
 
 from __future__ import annotations
 import logging
 from app.services.llm_service import get_llm_service
-from app.prompts.templates import EMAIL_PROMPT
+from app.prompts.templates import EMAIL_PROMPT_TEMPLATE
 
 logger = logging.getLogger(__name__)
 
@@ -27,7 +27,7 @@ TASK_DESCRIPTIONS = {
 
 
 async def process_email(action: str, input_text: str, context: str | None, tone: str | None) -> dict:
-    """Process an email request and return structured output."""
+    """Process an email request using LangChain ChatPromptTemplate + ChatGroq."""
     if action not in VALID_ACTIONS:
         raise ValueError(f"Invalid action: {action}")
 
@@ -35,19 +35,18 @@ async def process_email(action: str, input_text: str, context: str | None, tone:
     task = TASK_DESCRIPTIONS.get(action, action)
     effective_tone = tone or "professional"
 
-    prompt = EMAIL_PROMPT.format(
-        action=task,
-        tone=effective_tone,
-        input_text=input_text,
-        additional_context=f"\n## Additional Context\n{context}" if context else "",
-    )
+    prompt_value = await EMAIL_PROMPT_TEMPLATE.ainvoke({
+        "action": task,
+        "tone": effective_tone,
+        "input_text": input_text,
+        "additional_context": f"\n## Additional Context\n{context}" if context else "",
+    })
 
     response = await llm.complete(
-        messages=[{"role": "user", "content": prompt}],
+        messages=prompt_value.to_messages(),
         temperature=0.4,
     )
 
-    # Parse subject and body
     subject = None
     body = response.strip()
 
@@ -60,7 +59,6 @@ async def process_email(action: str, input_text: str, context: str | None, tone:
                 body = "\n".join(lines[i + 1:]).strip()
                 break
 
-    # For subject-only actions
     if action == "generate_subject":
         subject = body.replace("Subject:", "").strip()
         body = ""

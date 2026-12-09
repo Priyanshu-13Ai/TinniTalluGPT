@@ -1,23 +1,25 @@
-"""Document processing service: PDF extraction, chunking, vector/BM25 hybrid retrieval, and recovery.
+"""Document processing service using LangChain loaders, splitters, Chroma vector store, and BM25 fallback.
 
 Database (Document + DocumentChunk) is the durable source of truth.
-ChromaDB vector indexing is used when chromadb + sentence-transformers are installed,
-with automatic rebuild from DocumentChunk rows and BM25 keyword hybrid scoring.
+When ENABLE_CHROMA=true, HuggingFaceEmbeddings (all-MiniLM-L6-v2) + LangChain Chroma
+are used for vector similarity search, with automatic rebuild from DocumentChunk rows
+and BM25 keyword hybrid fallback.
 """
 
 from __future__ import annotations
 import asyncio
 import logging
-import uuid
 import re
-from pathlib import Path
+import uuid
 from collections import Counter
+from pathlib import Path
 from typing import Optional
 
 import aiofiles
-from pypdf import PdfReader
+from langchain_core.documents import Document as LCDocument
+from langchain_text_splitters import RecursiveCharacterTextSplitter
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, delete
 
 from app.config import get_settings
 from app.models.tables import Document, DocumentChunk
@@ -25,33 +27,25 @@ from app.models.tables import Document, DocumentChunk
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-CHUNK_SIZE = 800           # characters per chunk
-CHUNK_OVERLAP = 150        # overlap between chunks
-TOP_K = 5                  # number of chunks to retrieve
-SIMILARITY_THRESHOLD = 0.05  # minimum score for retrieval
+CHUNK_SIZE = 800
+CHUNK_OVERLAP = 150
+TOP_K = 5
+SIMILARITY_THRESHOLD = 0.05
+
+_text_splitter = RecursiveCharacterTextSplitter(
+    chunk_size=CHUNK_SIZE,
+    chunk_overlap=CHUNK_OVERLAP,
+    separators=["\n\n", "\n", ". ", " ", ""],
+)
+
+_hf_embeddings = None
+_chroma_unavailable = False
 
 
 def _clean_text(text: str) -> str:
     text = re.sub(r"\n{3,}", "\n\n", text)
     text = re.sub(r"[ \t]{2,}", " ", text)
     return text.strip()
-
-
-def _chunk_text(text: str, chunk_size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
-    if not text:
-        return []
-    chunks: list[str] = []
-    start = 0
-    step = max(chunk_size - overlap, 1)
-    while start < len(text):
-        end = start + chunk_size
-        chunk = text[start:end]
-        if chunk.strip():
-            chunks.append(chunk)
-        if end >= len(text):
-            break
-        start += step
-    return chunks
 
 
 def _tokenize(text: str) -> list[str]:
@@ -87,112 +81,132 @@ async def save_upload(file_content: bytes, filename: str) -> Path:
     return file_path
 
 
-def _extract_pdf_pages_sync(file_path: Path) -> list[dict]:
-    reader = PdfReader(str(file_path))
-    pages = []
-    for i, page in enumerate(reader.pages, start=1):
-        try:
-            text = page.extract_text() or ""
-            pages.append({"page": i, "text": _clean_text(text)})
-        except Exception as exc:
-            logger.warning("Page %d extraction failed: %s", i, exc)
-            pages.append({"page": i, "text": ""})
-    return pages
+def _load_langchain_documents_sync(file_path: Path, filename: str) -> list[LCDocument]:
+    """Load PDF (PyPDFLoader) or TXT (TextLoader) into LangChain Document objects."""
+    from langchain_community.document_loaders import PyPDFLoader, TextLoader
 
-
-async def extract_text_from_file(file_path: Path) -> list[dict]:
-    """Extract text from PDF or TXT, returning list of {page, text} dicts."""
     if file_path.suffix.lower() == ".txt":
-        async with aiofiles.open(file_path, "r", encoding="utf-8", errors="replace") as f:
-            content = await f.read()
-        return [{"page": 1, "text": _clean_text(content)}]
+        loader = TextLoader(str(file_path), encoding="utf-8", autodetect_encoding=True)
+        docs = loader.load()
+        for d in docs:
+            d.page_content = _clean_text(d.page_content)
+            d.metadata["page"] = 0
+            d.metadata["page_number"] = 1
+            d.metadata["source"] = filename
+        return docs
 
-    return await asyncio.to_thread(_extract_pdf_pages_sync, file_path)
+    loader = PyPDFLoader(str(file_path))
+    docs = loader.load()
+    for idx, d in enumerate(docs):
+        d.page_content = _clean_text(d.page_content)
+        page_zero = d.metadata.get("page", idx)
+        d.metadata["page_number"] = int(page_zero) + 1 if isinstance(page_zero, int) else idx + 1
+        d.metadata["source"] = filename
+    return docs
+
+
+async def extract_text_from_file(file_path: Path, filename: str = "") -> list[dict]:
+    """Extract text using LangChain loaders, returning list of {page, text} dicts."""
+    docs = await asyncio.to_thread(_load_langchain_documents_sync, file_path, filename or file_path.name)
+    return [{"page": d.metadata.get("page_number", i + 1), "text": d.page_content} for i, d in enumerate(docs)]
+
+
+def _get_embeddings():
+    """Lazy-load HuggingFaceEmbeddings (all-MiniLM-L6-v2) singleton."""
+    global _hf_embeddings
+    if _hf_embeddings is None:
+        from langchain_huggingface import HuggingFaceEmbeddings
+        _hf_embeddings = HuggingFaceEmbeddings(model_name="all-MiniLM-L6-v2")
+    return _hf_embeddings
+
+
+def _get_chroma_vectorstore(doc_id: str):
+    """Build a LangChain Chroma vector store instance scoped to a document collection."""
+    from langchain_chroma import Chroma
+    col_name = f"doc_{doc_id.replace('-', '_')}"
+    return Chroma(
+        collection_name=col_name,
+        embedding_function=_get_embeddings(),
+        persist_directory=get_settings().chroma_db_path,
+    )
 
 
 def _delete_chroma_collection(doc_id: str) -> None:
     """Remove any existing ChromaDB collection for this document (best effort)."""
     try:
         import chromadb
-        client = chromadb.PersistentClient(path=settings.chroma_db_path)
+        client = chromadb.PersistentClient(path=get_settings().chroma_db_path)
         col_name = f"doc_{doc_id.replace('-', '_')}"
         client.delete_collection(col_name)
     except Exception:
         pass
 
 
-_chroma_ef = None
-_chroma_unavailable = False
-
-
-def _get_chroma_client_and_ef():
-    global _chroma_ef, _chroma_unavailable
-    if _chroma_unavailable:
-        return None, None
-    import chromadb
-    from chromadb.utils import embedding_functions
-
-    if _chroma_ef is None:
-        _chroma_ef = embedding_functions.SentenceTransformerEmbeddingFunction(model_name="all-MiniLM-L6-v2")
-    client = chromadb.PersistentClient(path=settings.chroma_db_path)
-    return client, _chroma_ef
-
-
-def _store_in_chroma_sync(doc_id: str, filename: str, chunk_rows: list[tuple[str, str, int, int]]) -> bool:
-    client, ef = _get_chroma_client_and_ef()
-    if client is None:
-        return False
-    col_name = f"doc_{doc_id.replace('-', '_')}"
-    try:
-        client.delete_collection(col_name)
-    except Exception:
-        pass
-    collection = client.get_or_create_collection(name=col_name, embedding_function=ef)
-    ids = [r[0] for r in chunk_rows]
-    documents = [r[1] for r in chunk_rows]
-    metadatas = [
-        {"document_id": doc_id, "filename": filename, "page_number": r[2], "chunk_index": r[3]}
-        for r in chunk_rows
-    ]
-    batch_size = 100
-    for i in range(0, len(ids), batch_size):
-        collection.add(
-            ids=ids[i:i + batch_size],
-            documents=documents[i:i + batch_size],
-            metadatas=metadatas[i:i + batch_size],
+def _store_in_chroma_sync(
+    doc_id: str,
+    user_id: str,
+    filename: str,
+    chunk_rows: list[tuple[str, str, int, int]],
+) -> bool:
+    _delete_chroma_collection(doc_id)
+    vectorstore = _get_chroma_vectorstore(doc_id)
+    lc_docs = [
+        LCDocument(
+            page_content=content,
+            metadata={
+                "document_id": doc_id,
+                "user_id": user_id,
+                "filename": filename,
+                "source": filename,
+                "page_number": page_number,
+                "chunk_index": chunk_index,
+                "chunk_id": chunk_id,
+            },
         )
+        for chunk_id, content, page_number, chunk_index in chunk_rows
+    ]
+    ids = [r[0] for r in chunk_rows]
+    batch_size = 100
+    for i in range(0, len(lc_docs), batch_size):
+        vectorstore.add_documents(documents=lc_docs[i:i + batch_size], ids=ids[i:i + batch_size])
     return True
 
 
-async def _try_store_in_chroma(doc_id: str, filename: str, chunks: list[DocumentChunk]) -> bool:
-    """Try to embed and store chunks in ChromaDB when enabled; return False to use BM25 SQL index."""
+async def _try_store_in_chroma(
+    doc_id: str,
+    user_id: str,
+    filename: str,
+    chunks: list[DocumentChunk],
+) -> bool:
+    """Try to embed and store chunks in LangChain Chroma when enabled; else use BM25 SQL index."""
     global _chroma_unavailable
     if not get_settings().enable_chroma or _chroma_unavailable:
         logger.info("VECTOR_INDEX_COMPLETED doc_id=%s backend=bm25_sql", doc_id)
         return False
+
     try:
         logger.info("EMBEDDING_STARTED doc_id=%s chunks=%d", doc_id, len(chunks))
         chunk_rows = [(c.id, c.content, c.page_number, c.chunk_index) for c in chunks]
         ok = await asyncio.wait_for(
-            asyncio.to_thread(_store_in_chroma_sync, doc_id, filename, chunk_rows),
-            timeout=8.0,
+            asyncio.to_thread(_store_in_chroma_sync, doc_id, user_id, filename, chunk_rows),
+            timeout=15.0,
         )
         if ok:
             logger.info("EMBEDDING_COMPLETED doc_id=%s", doc_id)
-            logger.info("VECTOR_INDEX_COMPLETED doc_id=%s backend=chromadb", doc_id)
+            logger.info("VECTOR_INDEX_COMPLETED doc_id=%s backend=langchain_chroma", doc_id)
         return ok
     except ImportError:
         _chroma_unavailable = True
-        logger.info("VECTOR_INDEX_COMPLETED doc_id=%s backend=bm25_sql (chromadb not installed)", doc_id)
+        logger.info("VECTOR_INDEX_COMPLETED doc_id=%s backend=bm25_sql (chroma/hf not installed)", doc_id)
         return False
     except Exception as exc:
         _chroma_unavailable = True
-        logger.warning("ChromaDB store failed/timed out for doc_id=%s: %s (disabling ChromaDB, using BM25 SQL index)", doc_id, exc)
+        logger.warning("LangChain Chroma store failed/timed out for doc_id=%s: %s (using BM25 SQL index)", doc_id, exc)
         return False
 
 
 async def process_document(doc_id: str, file_path: Path, filename: str, db: AsyncSession) -> None:
-    """Extract text, chunk, index, and mark Document ready (or failed on any error)."""
+    """Load via LangChain, split with RecursiveCharacterTextSplitter, index, and mark Document ready."""
     doc = await db.get(Document, doc_id)
     if not doc:
         logger.warning("DOCUMENT_PROCESSING_FAILED doc_id=%s reason=document_row_missing", doc_id)
@@ -203,30 +217,29 @@ async def process_document(doc_id: str, file_path: Path, filename: str, db: Asyn
             raise FileNotFoundError(f"Uploaded file not found at {file_path}")
 
         logger.info("TEXT_EXTRACTION_STARTED doc_id=%s filename=%s", doc_id, filename)
-        pages = await extract_text_from_file(file_path)
-        total_pages = len(pages)
+        raw_lc_docs = await asyncio.to_thread(_load_langchain_documents_sync, file_path, filename)
+        total_pages = len(raw_lc_docs)
         logger.info("TEXT_EXTRACTION_COMPLETED doc_id=%s pages=%d", doc_id, total_pages)
 
-        all_chunks: list[DocumentChunk] = []
-        chunk_index = 0
-        for page_info in pages:
-            page_num = page_info["page"]
-            page_text = page_info["text"]
-            if not page_text.strip():
-                continue
+        non_empty_docs = [d for d in raw_lc_docs if d.page_content.strip()]
+        split_docs = _text_splitter.split_documents(non_empty_docs) if non_empty_docs else []
 
-            page_chunks = _chunk_text(page_text)
-            for chunk_text_content in page_chunks:
-                chunk = DocumentChunk(
+        all_chunks: list[DocumentChunk] = []
+        for idx, sd in enumerate(split_docs):
+            content = sd.page_content.strip()
+            if not content:
+                continue
+            page_num = int(sd.metadata.get("page_number", 1))
+            all_chunks.append(
+                DocumentChunk(
                     id=str(uuid.uuid4()),
                     document_id=doc_id,
-                    chunk_index=chunk_index,
+                    chunk_index=idx,
                     page_number=page_num,
-                    content=chunk_text_content,
-                    char_count=len(chunk_text_content),
+                    content=content,
+                    char_count=len(content),
                 )
-                all_chunks.append(chunk)
-                chunk_index += 1
+            )
 
         logger.info("CHUNKING_COMPLETED doc_id=%s chunks=%d", doc_id, len(all_chunks))
 
@@ -238,15 +251,11 @@ async def process_document(doc_id: str, file_path: Path, filename: str, db: Asyn
             logger.warning("DOCUMENT_PROCESSING_FAILED doc_id=%s reason=no_extractable_text", doc_id)
             return
 
-        # Clean any stale chunks before inserting new ones
         await db.execute(delete(DocumentChunk).where(DocumentChunk.document_id == doc_id))
-
-        # Store durable chunks in DB first (source of truth)
         for chunk in all_chunks:
             db.add(chunk)
 
-        # Build vector index if ChromaDB is available; otherwise BM25 SQL index is ready
-        await _try_store_in_chroma(doc_id, filename, all_chunks)
+        await _try_store_in_chroma(doc_id, doc.user_id, filename, all_chunks)
 
         doc.status = "ready"
         doc.page_count = total_pages
@@ -260,7 +269,11 @@ async def process_document(doc_id: str, file_path: Path, filename: str, db: Asyn
         doc = await db.get(Document, doc_id)
         if doc:
             doc.status = "failed"
-            doc.error_message = f"Document processing failed: {exc}" if isinstance(exc, (ValueError, FileNotFoundError)) else "Could not process this PDF. The file may be corrupted or in an unsupported format."
+            doc.error_message = (
+                f"Document processing failed: {exc}"
+                if isinstance(exc, (ValueError, FileNotFoundError))
+                else "Could not process this PDF. The file may be corrupted or in an unsupported format."
+            )
             await db.commit()
 
 
@@ -273,7 +286,6 @@ async def recover_stale_processing_documents(db: AsyncSession) -> int:
 
     recovered = 0
     for doc in stale_docs:
-        # Check if chunks were already persisted before interruption
         chunk_res = await db.execute(
             select(DocumentChunk).where(DocumentChunk.document_id == doc.id).limit(1)
         )
@@ -298,32 +310,31 @@ async def recover_stale_processing_documents(db: AsyncSession) -> int:
     return recovered
 
 
-def _query_chroma_sync(doc_id: str, query: str, top_k: int) -> list[dict] | None:
-    client, ef = _get_chroma_client_and_ef()
-    if client is None:
-        return None
-    col_name = f"doc_{doc_id.replace('-', '_')}"
+def _query_chroma_sync(doc_id: str, user_id: Optional[str], query: str, top_k: int) -> list[dict] | None:
+    vectorstore = _get_chroma_vectorstore(doc_id)
     try:
-        collection = client.get_collection(col_name, embedding_function=ef)
+        count = vectorstore._collection.count()
     except Exception:
         return None
-
-    count = collection.count()
     if count == 0:
-        return []
+        return None
 
-    query_results = collection.query(query_texts=[query], n_results=min(top_k, count))
+    where_filter = {"user_id": user_id} if user_id else None
+    pairs = vectorstore.similarity_search_with_score(
+        query,
+        k=min(top_k, count),
+        filter=where_filter,
+    )
     results = []
-    for i, text in enumerate(query_results["documents"][0]):
-        distance = query_results["distances"][0][i] if query_results.get("distances") else 1.0
-        similarity = max(0.0, 1.0 - distance)
-        meta = query_results["metadatas"][0][i]
+    for lc_doc, distance in pairs:
+        similarity = max(0.0, 1.0 - float(distance))
+        meta = lc_doc.metadata or {}
         results.append({
-            "content": text,
+            "content": lc_doc.page_content,
             "document_id": meta.get("document_id", doc_id),
-            "filename": meta.get("filename", "Unknown"),
+            "filename": meta.get("filename", meta.get("source", "Unknown")),
             "page_number": meta.get("page_number", 0),
-            "chunk_id": query_results["ids"][0][i],
+            "chunk_id": meta.get("chunk_id", ""),
             "similarity": similarity,
         })
     return results
@@ -334,20 +345,20 @@ async def _retrieve_from_chroma(
     query: str,
     top_k: int,
     db: Optional[AsyncSession] = None,
+    user_id: Optional[str] = None,
 ) -> list[dict] | None:
-    """Try ChromaDB retrieval when enabled; otherwise return None to use BM25 SQL retrieval."""
+    """Try LangChain Chroma retrieval; rebuild from DocumentChunk rows if missing after restart."""
     global _chroma_unavailable
     if not get_settings().enable_chroma or _chroma_unavailable:
         return None
     try:
         results = await asyncio.wait_for(
-            asyncio.to_thread(_query_chroma_sync, doc_id, query, top_k),
+            asyncio.to_thread(_query_chroma_sync, doc_id, user_id, query, top_k),
             timeout=10.0,
         )
         if results is not None:
             return results
 
-        # Rebuild from durable DocumentChunk rows if available
         if db is None:
             return None
         chunk_res = await db.execute(
@@ -357,19 +368,22 @@ async def _retrieve_from_chroma(
         if not db_chunks:
             return None
         doc = await db.get(Document, doc_id)
+        if user_id and doc and doc.user_id != user_id:
+            return None
         filename = doc.filename if doc else "Unknown"
-        rebuilt = await _try_store_in_chroma(doc_id, filename, list(db_chunks))
+        owner_id = doc.user_id if doc else (user_id or "")
+        rebuilt = await _try_store_in_chroma(doc_id, owner_id, filename, list(db_chunks))
         if not rebuilt:
             return None
         return await asyncio.wait_for(
-            asyncio.to_thread(_query_chroma_sync, doc_id, query, top_k),
+            asyncio.to_thread(_query_chroma_sync, doc_id, user_id, query, top_k),
             timeout=10.0,
         )
     except ImportError:
         _chroma_unavailable = True
         return None
     except Exception as exc:
-        logger.warning("ChromaDB retrieval failed: %s", exc)
+        logger.warning("LangChain Chroma retrieval failed: %s", exc)
         return None
 
 
@@ -379,8 +393,13 @@ async def _retrieve_keyword(
     db: AsyncSession,
     top_k: int,
     threshold: float,
+    user_id: Optional[str] = None,
 ) -> list[dict]:
-    """BM25-style keyword retrieval from SQL chunks."""
+    """BM25-style keyword retrieval from SQL chunks with user ownership check."""
+    doc = await db.get(Document, doc_id)
+    if not doc or (user_id and doc.user_id != user_id):
+        return []
+
     result = await db.execute(
         select(DocumentChunk).where(DocumentChunk.document_id == doc_id)
     )
@@ -393,7 +412,6 @@ async def _retrieve_keyword(
         return []
 
     avgdl = sum(c.char_count for c in chunks) / len(chunks) / 5
-
     scored = []
     for chunk in chunks:
         doc_tokens = _tokenize(chunk.content)
@@ -402,15 +420,11 @@ async def _retrieve_keyword(
             scored.append((score, chunk))
 
     scored.sort(key=lambda x: x[0], reverse=True)
-
-    doc = await db.get(Document, doc_id)
-    filename = doc.filename if doc else "Unknown"
-
     return [
         {
             "content": chunk.content,
             "document_id": doc_id,
-            "filename": filename,
+            "filename": doc.filename,
             "page_number": chunk.page_number,
             "chunk_id": chunk.id,
             "similarity": score,
@@ -423,8 +437,13 @@ async def _retrieve_overview_chunks(
     doc_id: str,
     db: AsyncSession,
     top_k: int,
+    user_id: Optional[str] = None,
 ) -> list[dict]:
     """Return representative leading chunks ordered by chunk_index for broad summary/overview queries."""
+    doc = await db.get(Document, doc_id)
+    if not doc or (user_id and doc.user_id != user_id):
+        return []
+
     result = await db.execute(
         select(DocumentChunk)
         .where(DocumentChunk.document_id == doc_id)
@@ -432,17 +451,11 @@ async def _retrieve_overview_chunks(
         .limit(top_k)
     )
     chunks = result.scalars().all()
-    if not chunks:
-        return []
-
-    doc = await db.get(Document, doc_id)
-    filename = doc.filename if doc else "Unknown"
-
     return [
         {
             "content": chunk.content,
             "document_id": doc_id,
-            "filename": filename,
+            "filename": doc.filename,
             "page_number": chunk.page_number,
             "chunk_id": chunk.id,
             "similarity": 0.1,
@@ -458,40 +471,39 @@ async def retrieve_relevant_chunks(
     threshold: float = SIMILARITY_THRESHOLD,
     db: Optional[AsyncSession] = None,
     intent: Optional[str] = None,
+    user_id: Optional[str] = None,
 ) -> list[dict]:
-    """Hybrid retrieval merging ChromaDB vector similarity and BM25 keyword scoring,
-    with representative chunk fallback for broad summary/overview requests.
+    """Hybrid retrieval merging LangChain Chroma similarity search and BM25 keyword scoring,
+    enforcing user-level isolation and overview fallback.
     """
     merged_by_id: dict[str, dict] = {}
 
     for doc_id in doc_ids:
-        chroma_results = await _retrieve_from_chroma(doc_id, query, top_k, db=db)
+        chroma_results = await _retrieve_from_chroma(doc_id, query, top_k, db=db, user_id=user_id)
         if chroma_results is not None:
             for r in chroma_results:
                 if r["similarity"] >= threshold:
-                    merged_by_id[r["chunk_id"]] = r
+                    key = r["chunk_id"] or f"{r['document_id']}:{r['page_number']}:{r['content'][:40]}"
+                    merged_by_id[key] = r
 
         if db is not None:
-            kw_results = await _retrieve_keyword(doc_id, query, db, top_k, threshold)
+            kw_results = await _retrieve_keyword(doc_id, query, db, top_k, threshold, user_id=user_id)
             for r in kw_results:
                 cid = r["chunk_id"]
                 if cid in merged_by_id:
-                    # Boost chunks matched by both vector and keyword search
                     merged_by_id[cid]["similarity"] = max(merged_by_id[cid]["similarity"], r["similarity"]) + 0.25
                 else:
                     merged_by_id[cid] = r
 
     results = sorted(merged_by_id.values(), key=lambda x: x["similarity"], reverse=True)[:top_k]
 
-    # For broad summary/overview requests (e.g. "what is this pdf all about"),
-    # if no specific keywords matched, return leading chunks from each document.
-    if not results and db is not None and intent in {"PDF_SUMMARY", "PDF_QA", "PDF_EXTRACTION"}:
+    if not results and db is not None and intent in {"PDF_SUMMARY", "PDF_QA", "PDF_EXTRACTION", "UNKNOWN", "TEXT_SUMMARY"}:
         overview_triggers = {"all", "about", "summary", "summarize", "overview", "describe", "explain", "document", "pdf", "file", "contents"}
         q_tokens = set(_tokenize(query))
         if intent == "PDF_SUMMARY" or bool(q_tokens & overview_triggers):
             per_doc = max(1, top_k // max(len(doc_ids), 1))
             for doc_id in doc_ids:
-                results.extend(await _retrieve_overview_chunks(doc_id, db, per_doc))
+                results.extend(await _retrieve_overview_chunks(doc_id, db, per_doc, user_id=user_id))
             results = results[:top_k]
 
     return results

@@ -1,4 +1,6 @@
-"""System and task-specific prompt templates."""
+"""System and task-specific prompt templates (with LangChain ChatPromptTemplate bindings)."""
+
+from langchain_core.prompts import ChatPromptTemplate, MessagesPlaceholder
 
 SYSTEM_PROMPT = """You are TINNI.AI, the response-generation engine of a production AI assistant.
 Your output will be rendered directly inside a web and mobile chat UI.
@@ -185,3 +187,43 @@ Recent intents: {recent_intents}
 - UNKNOWN: cannot determine
 
 Respond with ONLY the intent string, nothing else."""
+
+
+# ─── LangChain ChatPromptTemplate Definitions ─────────────────────────────────
+
+CHAT_PROMPT_TEMPLATE = ChatPromptTemplate.from_messages([
+    ("system", "{system_prompt}"),
+    MessagesPlaceholder("history"),
+    ("human", "{user_input}"),
+])
+
+PDF_QA_PROMPT_TEMPLATE = ChatPromptTemplate.from_messages([
+    ("system", (
+        "You are TINNI.AI answering a question based ONLY on the retrieved document excerpts below.\n"
+        "Never invent information not present in the context. Cite the page number for each factual claim. "
+        "If the context does not contain enough information, state clearly: "
+        "'I couldn't find enough relevant information in the uploaded document to answer this question.'\n\n"
+        "## Retrieved Evidence\n{context}"
+    )),
+    ("human", "{input}"),
+])
+
+PDF_SUMMARY_PROMPT_TEMPLATE = ChatPromptTemplate.from_messages([
+    ("system", (
+        "You are TINNI.AI summarizing a document based ONLY on the provided text excerpts.\n"
+        "Summarize ONLY what is present in the excerpts, include page references where possible, "
+        "and provide a structured summary using clean Markdown headings and bullet points (no HTML, no Markdown tables).\n\n"
+        "## Extracted Content\n{context}"
+    )),
+    ("human", "{input}"),
+])
+
+EMAIL_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(EMAIL_PROMPT)
+
+APPLICATION_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(APPLICATION_PROMPT)
+
+JOB_ANALYSIS_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(JOB_ANALYSIS_PROMPT)
+
+REWRITE_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(REWRITE_PROMPT)
+
+INTENT_DETECTION_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(INTENT_DETECTION_PROMPT)

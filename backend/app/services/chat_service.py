@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import AsyncIterator, Optional
 
 from fastapi import HTTPException
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
@@ -14,9 +15,9 @@ from app.config import get_settings
 from app.models.tables import Conversation, Message, Document
 from app.schemas.schemas import SourceReference
 from app.services.llm_service import get_llm_service
-from app.services.document_service import retrieve_relevant_chunks, build_context_string
+from app.services.rag_service import retrieve_rag_evidence
 from app.services.response_sanitizer import sanitize_ai_response
-from app.prompts.templates import SYSTEM_PROMPT
+from app.prompts.templates import CHAT_PROMPT_TEMPLATE, SYSTEM_PROMPT
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
@@ -140,14 +141,15 @@ async def _generate_title(first_message: str) -> str:
         return first_message[:45].strip() if first_message else "New Conversation"
 
 
-async def _build_history(messages: list[Message]) -> list[dict]:
-    """Build LLM-friendly message history with character budget."""
-    history = []
+async def _build_history(messages: list[Message]) -> list[BaseMessage]:
+    """Build LangChain message history with character budget."""
+    history: list[BaseMessage] = []
     char_count = 0
     for msg in reversed(messages[-MAX_HISTORY_MESSAGES:]):
         if char_count + len(msg.content) > MAX_HISTORY_CHARS:
             break
-        history.insert(0, {"role": msg.role, "content": msg.content})
+        lc_msg: BaseMessage = AIMessage(content=msg.content) if msg.role == "assistant" else HumanMessage(content=msg.content)
+        history.insert(0, lc_msg)
         char_count += len(msg.content)
     return history
 
@@ -166,8 +168,8 @@ async def _prepare_chat_context(
     document_ids: list[str],
     db: AsyncSession,
     fallback_history: Optional[list],
-) -> tuple[list[dict], list[SourceReference], str, list[Message]]:
-    """Shared context builder for both non-streaming and streaming chat pipelines."""
+) -> tuple[list[BaseMessage], list[SourceReference], str, list[Message]]:
+    """Shared LangChain context builder for both non-streaming and streaming chat pipelines."""
     llm = get_llm_service()
     ready_ids, processing_docs, failed_docs, missing_ids = await _inspect_user_documents(document_ids, user_id, db)
 
@@ -187,18 +189,13 @@ async def _prepare_chat_context(
     sources: list[SourceReference] = []
     extra_context = ""
     if ready_ids and intent in DOC_GROUNDED_INTENTS:
-        chunks = await retrieve_relevant_chunks(ready_ids, user_message, db=db, intent=intent)
-        if chunks:
-            extra_context = build_context_string(chunks)
-            sources = [
-                SourceReference(
-                    document_id=c["document_id"],
-                    filename=c["filename"],
-                    page_number=c["page_number"],
-                    excerpt=c["content"][:200],
-                )
-                for c in chunks
-            ]
+        extra_context, sources = await retrieve_rag_evidence(
+            doc_ids=ready_ids,
+            user_id=user_id,
+            query=user_message,
+            db=db,
+            intent=intent,
+        )
 
     system_content = SYSTEM_PROMPT
     if extra_context:
@@ -235,15 +232,18 @@ async def _prepare_chat_context(
             "Do NOT answer from general knowledge as if it came from the PDF; clearly state that the uploaded document does not contain relevant information for this question."
         )
 
-    messages = [{"role": "system", "content": system_content}]
-    messages += await _build_history(history_msgs)
+    lc_history = await _build_history(history_msgs)
     final_user_content = (
         f"<DOCUMENT_EVIDENCE>\n{extra_context}\n</DOCUMENT_EVIDENCE>\n\nUser Question: {user_message}"
         if extra_context
         else user_message
     )
-    messages.append({"role": "user", "content": final_user_content})
-    return messages, sources, intent, history_msgs
+    prompt_value = await CHAT_PROMPT_TEMPLATE.ainvoke({
+        "system_prompt": system_content,
+        "history": lc_history,
+        "user_input": final_user_content,
+    })
+    return prompt_value.to_messages(), sources, intent, history_msgs
 
 
 async def process_chat(

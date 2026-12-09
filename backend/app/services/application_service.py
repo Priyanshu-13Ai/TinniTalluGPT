@@ -1,10 +1,11 @@
-"""Application and job analysis generation service."""
+"""Application and job analysis generation service powered by LangChain ChatPromptTemplate + ChatGroq."""
 
 from __future__ import annotations
 import logging
-import json
+from langchain_core.prompts import ChatPromptTemplate
+
 from app.services.llm_service import get_llm_service
-from app.prompts.templates import APPLICATION_PROMPT, JOB_ANALYSIS_PROMPT
+from app.prompts.templates import APPLICATION_PROMPT_TEMPLATE, JOB_ANALYSIS_PROMPT_TEMPLATE
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +25,18 @@ TASK_DESCRIPTIONS = {
     "recruiter_message": "Write a professional LinkedIn/email message to the recruiter",
 }
 
+SKILLS_MATCH_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(
+    "Based on:\n"
+    "Resume: {resume_snippet}\n"
+    "Job Description: {jd_snippet}\n\n"
+    "List:\n"
+    "1. Skills from resume that match the JD (comma-separated)\n"
+    "2. Skills in JD NOT found in resume (comma-separated)\n\n"
+    "Format:\n"
+    "MATCHING: skill1, skill2\n"
+    "MISSING: skill3, skill4"
+)
+
 
 async def generate_application(
     action: str,
@@ -32,7 +45,7 @@ async def generate_application(
     additional_info: str | None,
     specific_question: str | None,
 ) -> dict:
-    """Generate application content grounded strictly in resume."""
+    """Generate application content grounded strictly in resume using LangChain templates."""
     if action not in VALID_ACTIONS:
         raise ValueError(f"Invalid action: {action}")
 
@@ -41,33 +54,25 @@ async def generate_application(
     if specific_question:
         task += f"\n\nSpecific question to answer: {specific_question}"
 
-    prompt = APPLICATION_PROMPT.format(
-        resume_text=resume_text,
-        job_description=job_description,
-        additional_info=f"\n## Additional Information\n{additional_info}" if additional_info else "",
-        task=task,
-    )
+    prompt_value = await APPLICATION_PROMPT_TEMPLATE.ainvoke({
+        "resume_text": resume_text,
+        "job_description": job_description,
+        "additional_info": f"\n## Additional Information\n{additional_info}" if additional_info else "",
+        "task": task,
+    })
 
     response = await llm.complete(
-        messages=[{"role": "user", "content": prompt}],
+        messages=prompt_value.to_messages(),
         temperature=0.3,
     )
 
-    # Extract skills information with a quick follow-up
-    skills_prompt = f"""Based on:
-Resume: {resume_text[:3000]}
-Job Description: {job_description[:3000]}
-
-List:
-1. Skills from resume that match the JD (comma-separated)
-2. Skills in JD NOT found in resume (comma-separated)
-
-Format:
-MATCHING: skill1, skill2
-MISSING: skill3, skill4"""
+    skills_prompt_value = await SKILLS_MATCH_PROMPT_TEMPLATE.ainvoke({
+        "resume_snippet": resume_text[:3000],
+        "jd_snippet": job_description[:3000],
+    })
 
     skills_response = await llm.complete(
-        messages=[{"role": "user", "content": skills_prompt}],
+        messages=skills_prompt_value.to_messages(),
         temperature=0.0,
         max_tokens=500,
     )
@@ -84,7 +89,10 @@ MISSING: skill3, skill4"""
 
     warning = None
     if missing_skills:
-        warning = f"Note: The following skills from the job description were not found in the provided resume: {', '.join(missing_skills[:5])}."
+        warning = (
+            "Note: The following skills from the job description were not found in the provided resume: "
+            f"{', '.join(missing_skills[:5])}."
+        )
 
     return {
         "action": action,
@@ -99,23 +107,24 @@ async def analyze_job(job_description: str, resume_text: str | None) -> dict:
     """Analyze a job description and optionally match against a resume."""
     llm = get_llm_service()
 
-    resume_section = ""
     if resume_text:
-        resume_section = f"\n## Candidate Resume\n{resume_text[:4000]}\n\nUse this resume to populate candidate_matches and missing_skills."
+        resume_section = (
+            f"\n## Candidate Resume\n{resume_text[:4000]}\n\n"
+            "Use this resume to populate candidate_matches and missing_skills."
+        )
     else:
         resume_section = "\nNo resume was provided. Leave candidate_matches and missing_skills as empty arrays."
 
-    prompt = JOB_ANALYSIS_PROMPT.format(
-        job_description=job_description[:6000],
-        resume_section=resume_section,
-    )
+    prompt_value = await JOB_ANALYSIS_PROMPT_TEMPLATE.ainvoke({
+        "job_description": job_description[:6000],
+        "resume_section": resume_section,
+    })
 
     result = await llm.complete_json(
-        messages=[{"role": "user", "content": prompt}],
+        messages=prompt_value.to_messages(),
         max_tokens=2048,
     )
 
-    # Validate required fields
     required_fields = [
         "role", "required_skills", "preferred_skills", "responsibilities",
         "experience_requirements", "education_requirements",
@@ -125,7 +134,6 @@ async def analyze_job(job_description: str, resume_text: str | None) -> dict:
         if field not in result:
             result[field] = [] if field.endswith("s") or field == "candidate_matches" else ""
 
-    # Safety: clear candidate-specific fields if no resume
     if not resume_text:
         result["candidate_matches"] = []
         result["missing_skills"] = []

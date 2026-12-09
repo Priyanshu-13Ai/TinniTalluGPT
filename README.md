@@ -22,7 +22,29 @@ The LLM is explicitly instructed never to fabricate facts, invent document conte
 
 ---
 
-## 2. Architecture
+## 2. LangChain AI & RAG Architecture
+
+```
+USER INPUT
+  → Intent Detection (LangChain ChatPromptTemplate + ChatGroq structured output)
+  → User-Isolated Retrieval (UserIsolatedDocumentRetriever)
+      ├── LangChain Chroma + HuggingFaceEmbeddings (all-MiniLM-L6-v2) [when ENABLE_CHROMA=true]
+      └── BM25 SQL Fallback (DocumentChunk table in PostgreSQL / SQLite)
+  → Grounded Context Injection (<DOCUMENT_EVIDENCE>)
+  → ChatGroq (ainvoke / astream SSE)
+  → Response Sanitizer (sanitize_ai_response)
+```
+
+### LangChain Components Integrated
+- `langchain` / `langchain-core`: `ChatPromptTemplate`, `MessagesPlaceholder`, `BaseRetriever`, `SystemMessage`, `HumanMessage`, `AIMessage`
+- `langchain-groq`: `ChatGroq` (`GROQ_MODEL` primary, `GROQ_FAST_MODEL` for intent classification)
+- `langchain-community`: `PyPDFLoader`, `TextLoader`
+- `langchain-text-splitters`: `RecursiveCharacterTextSplitter`
+- `langchain-huggingface`: `HuggingFaceEmbeddings` (`all-MiniLM-L6-v2`)
+- `langchain-chroma`: `Chroma` vector store with user & document metadata isolation
+- `langchain-classic`: `create_stuff_documents_chain`, `create_retrieval_chain` in `rag_service.py`
+
+## 3. Directory Structure
 
 ```
 tinnitallu-gpt/
@@ -80,9 +102,9 @@ tinnitallu-gpt/
 | Backend | Python 3.12, FastAPI, Uvicorn |
 | ORM | SQLAlchemy 2.0 (async) |
 | Database | SQLite (async via aiosqlite) — PostgreSQL ready |
-| LLM | Groq API (via groq SDK) |
-| PDF | pypdf |
-| Vector Store | ChromaDB with sentence-transformers (all-MiniLM-L6-v2) |
+| LLM | Groq API via LangChain `ChatGroq` (`langchain-groq`) |
+| RAG & Loaders | LangChain (`PyPDFLoader`, `TextLoader`, `RecursiveCharacterTextSplitter`, `create_retrieval_chain`) |
+| Vector Store | LangChain `Chroma` + `HuggingFaceEmbeddings` (`all-MiniLM-L6-v2`) with BM25 SQL fallback |
 | Validation | Pydantic v2 |
 
 ---
