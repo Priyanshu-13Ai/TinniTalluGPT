@@ -1,1 +1,1 @@
-from app.routes import auth, chat, documents, tools, profile
+from app.routes import chat, documents, tools, profile

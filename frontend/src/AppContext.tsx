@@ -1,18 +1,12 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react'
 import {
-  AuthUser, Conversation, Message, Document, Profile, SourceReference,
-  UnauthorizedError, login as apiLogin, logout as apiLogout, getMe,
+  Conversation, Message, Document, Profile, SourceReference,
   listConversations, getConversation, deleteConversation, clearAllConversations,
   listDocuments, getDocument, uploadDocument, retryDocument, deleteDocument, deleteAllDocuments,
   getProfile, updateProfile, streamChat,
 } from './api'
 
-// ─── Types ───────────────────────────────────────────────────────────────────
-
 interface AppState {
-  currentUser: AuthUser | null
-  authChecking: boolean
-  authError: string | null
   theme: 'light' | 'dark' | 'system'
   sidebarOpen: boolean
   conversations: Conversation[]
@@ -28,9 +22,6 @@ interface AppState {
 }
 
 interface AppActions {
-  loginUser: (username: string, password: string) => Promise<void>
-  logoutUser: () => Promise<void>
-  clearAuthError: () => void
   setTheme: (t: 'light' | 'dark' | 'system') => void
   toggleSidebar: () => void
   setSidebarOpen: (v: boolean) => void
@@ -54,10 +45,6 @@ interface AppActions {
 const AppContext = createContext<(AppState & AppActions) | null>(null)
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [currentUser, setCurrentUser] = useState<AuthUser | null>(null)
-  const [authChecking, setAuthChecking] = useState(true)
-  const [authError, setAuthError] = useState<string | null>(null)
-
   const [theme, setThemeState] = useState<'light' | 'dark' | 'system'>('system')
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth > 768 : true,
@@ -77,27 +64,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setToast(msg)
     setTimeout(() => setToast(prev => (prev === msg ? null : prev)), 2500)
   }, [])
-
-  const resetClientSessionState = useCallback(() => {
-    setCurrentUser(null)
-    setConversations([])
-    setActiveConversationId(null)
-    setMessages([])
-    setDocuments([])
-    setActiveDocumentIds([])
-    setProfile(null)
-    setError(null)
-  }, [])
-
-  const handleAuthFailure = useCallback((err: unknown) => {
-    if (err instanceof UnauthorizedError) {
-      console.info('[TinniTalluGPT] 401 Unauthorized — clearing session:', (err as Error).message)
-      resetClientSessionState()
-      setAuthError((err as Error).message)
-      return true
-    }
-    return false
-  }, [resetClientSessionState])
 
   // Apply theme
   useEffect(() => {
@@ -120,20 +86,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       const convs = await listConversations()
       setConversations(convs)
-      // Auto-reset stale activeConversationId (e.g. after backend DB reset on Render restart)
       setActiveConversationId(prev => {
         if (prev && !convs.find(c => c.id === prev)) {
-          // The active conversation no longer exists on the server — reset silently
           setMessages([])
           setError(null)
           return null
         }
         return prev
       })
-    } catch (err) {
-      handleAuthFailure(err)
+    } catch {
+      // ignore startup fetch errors
     }
-  }, [handleAuthFailure])
+  }, [])
 
   const loadDocuments = useCallback(async () => {
     try {
@@ -141,80 +105,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setDocuments(docs)
       const readySet = new Set(docs.filter(d => d.status === 'ready').map(d => d.id))
       setActiveDocumentIds(prev => prev.filter(id => readySet.has(id)))
-    } catch (err) {
-      handleAuthFailure(err)
+    } catch {
+      // ignore startup fetch errors
     }
-  }, [handleAuthFailure])
+  }, [])
 
   const loadProfile = useCallback(async () => {
     try {
       const p = await getProfile()
       setProfile(p)
-    } catch (err) {
-      handleAuthFailure(err)
+    } catch {
+      // ignore
     }
-  }, [handleAuthFailure])
-
-  const loadUserWorkspace = useCallback(async () => {
-    await Promise.all([loadConversations(), loadDocuments(), loadProfile()])
-  }, [loadConversations, loadDocuments, loadProfile])
-
-  // Check existing HTTP-only cookie session on initial load
-  useEffect(() => {
-    let active = true
-    ;(async () => {
-      try {
-        const user = await getMe()
-        if (!active) return
-        setCurrentUser(user)
-        setProfile(user)
-        await Promise.all([loadConversations(), loadDocuments()])
-      } catch (err: any) {
-        if (!active) return
-        resetClientSessionState()
-        // On initial app load, a 401 simply means the user has no active session yet
-        // (or their previous session expired while away). Show the clean login screen
-        // without flashing an error banner before they've even tried to log in.
-        if (err instanceof UnauthorizedError) {
-          console.info('[TinniTalluGPT] No active session on startup:', err.message)
-        } else if (err?.message?.includes('Cannot reach the server')) {
-          console.warn('[TinniTalluGPT] Could not restore session (server unreachable):', err.message)
-        }
-      } finally {
-        if (active) setAuthChecking(false)
-      }
-    })()
-    return () => { active = false }
   }, [])
 
-  const loginUser = useCallback(async (username: string, password: string) => {
-    setAuthError(null)
-    try {
-      const { user } = await apiLogin(username, password)
-      setCurrentUser(user)
-      setProfile(user)
-      setActiveConversationId(null)
-      setMessages([])
-      setActiveDocumentIds([])
-      await loadUserWorkspace()
-    } catch (err: any) {
-      // Re-throw so LoginScreen can display the actual error message
-      throw err
-    }
-  }, [loadUserWorkspace])
-
-  const logoutUser = useCallback(async () => {
-    try {
-      await apiLogout()
-    } catch {
-      // ignore network errors on logout
-    } finally {
-      resetClientSessionState()
-      setAuthError(null)
-    }
-  }, [resetClientSessionState])
-
-  const clearAuthError = useCallback(() => setAuthError(null), [])
+  // Load workspace data on mount
+  useEffect(() => {
+    loadConversations()
+    loadDocuments()
+    loadProfile()
+  }, [loadConversations, loadDocuments, loadProfile])
 
   const selectConversation = useCallback(async (id: string) => {
     setActiveConversationId(id)
@@ -224,9 +134,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const conv = await getConversation(id)
       setMessages(conv.messages || [])
     } catch (err: any) {
-      if (handleAuthFailure(err)) return
-      // Conversation no longer exists on server (DB reset / Render restart) —
-      // remove it from the sidebar silently and start a fresh chat.
       const isGone = err.message?.includes('not found') || err.message?.includes('404') || err.message?.includes('410')
       if (isGone) {
         setConversations(prev => prev.filter(c => c.id !== id))
@@ -239,7 +146,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsLoading(false)
     }
-  }, [handleAuthFailure])
+  }, [])
 
   const startNewChat = useCallback(() => {
     setActiveConversationId(null)
@@ -271,9 +178,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setMessages(prev => [...prev, tempUserMsg, tempAssistantMsg])
 
     let conversationId = activeConversationId
-    // If the stored conversationId is no longer in our conversations list (stale after
-    // a Render DB reset), treat this as a brand-new conversation so the backend
-    // creates a fresh one instead of returning "Conversation not found."
     if (conversationId && !conversations.find(c => c.id === conversationId)) {
       conversationId = null
       setActiveConversationId(null)
@@ -318,7 +222,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
         }
       }
     } catch (err: any) {
-      if (handleAuthFailure(err)) return
       setMessages(prev =>
         prev.map(m =>
           m.id === tempAssistantId
@@ -330,7 +233,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } finally {
       setIsSending(false)
     }
-  }, [activeConversationId, activeDocumentIds, conversations, isSending, loadConversations, handleAuthFailure])
+  }, [activeConversationId, activeDocumentIds, conversations, isSending, loadConversations, messages])
 
   const deleteConv = useCallback(async (id: string) => {
     try {
@@ -339,21 +242,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (activeConversationId === id) startNewChat()
       showToast('Conversation deleted')
     } catch (err: any) {
-      if (!handleAuthFailure(err)) {
-        setError(err.message || 'Failed to delete conversation.')
-      }
+      setError(err.message || 'Failed to delete conversation.')
     }
-  }, [activeConversationId, startNewChat, handleAuthFailure, showToast])
+  }, [activeConversationId, startNewChat, showToast])
 
   const clearConvs = useCallback(async () => {
     try {
       await clearAllConversations()
       startNewChat()
       setConversations([])
-    } catch (err) {
-      handleAuthFailure(err)
+    } catch (err: any) {
+      setError(err.message || 'Failed to clear conversations.')
     }
-  }, [startNewChat, handleAuthFailure])
+  }, [startNewChat])
 
   const pollDocumentUntilSettled = useCallback((docId: string) => {
     const poll = async (attempts = 0) => {
@@ -380,7 +281,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
           if (updated.error_message) setError(updated.error_message)
         }
       } catch (err: any) {
-        if (handleAuthFailure(err)) return
         const isNotFound = err?.message?.toLowerCase().includes('not found')
         setDocuments(prev =>
           prev.map(d =>
@@ -399,7 +299,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     }
     poll()
-  }, [handleAuthFailure])
+  }, [])
 
   const uploadDoc = useCallback(async (file: File): Promise<Document> => {
     setError(null)
@@ -435,34 +335,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setError(updated.error_message)
       }
     } catch (err: any) {
-      if (handleAuthFailure(err)) return
       const msg = err?.message || 'Retry failed. Please re-upload the file.'
       setDocuments(prev =>
         prev.map(d => (d.id === id ? { ...d, status: 'failed', error_message: msg } : d)),
       )
       setError(msg)
     }
-  }, [handleAuthFailure, pollDocumentUntilSettled, showToast])
+  }, [pollDocumentUntilSettled, showToast])
 
   const removeDoc = useCallback(async (id: string) => {
     try {
       await deleteDocument(id)
       setDocuments(prev => prev.filter(d => d.id !== id))
       setActiveDocumentIds(prev => prev.filter(did => did !== id))
-    } catch (err) {
-      handleAuthFailure(err)
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete document.')
     }
-  }, [handleAuthFailure])
+  }, [])
 
   const clearDocs = useCallback(async () => {
     try {
       await deleteAllDocuments()
       setDocuments([])
       setActiveDocumentIds([])
-    } catch (err) {
-      handleAuthFailure(err)
+    } catch (err: any) {
+      setError(err.message || 'Failed to delete documents.')
     }
-  }, [handleAuthFailure])
+  }, [])
 
   const toggleDocumentActive = useCallback((id: string) => {
     setActiveDocumentIds(prev =>
@@ -473,7 +372,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const saveProfile = useCallback(async (data: Partial<Profile>) => {
     const updated = await updateProfile(data)
     setProfile(updated)
-    setCurrentUser(prev => (prev ? { ...prev, name: updated.name, email: updated.email } : prev))
   }, [])
 
   const toggleSidebar = () => setSidebarOpen(o => !o)
@@ -481,11 +379,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
   return (
     <AppContext.Provider
       value={{
-        currentUser, authChecking, authError,
         theme, sidebarOpen, conversations, activeConversationId,
         messages, documents, activeDocumentIds,
         profile, isLoading, isSending, error, toast,
-        loginUser, logoutUser, clearAuthError,
         setTheme, toggleSidebar, setSidebarOpen,
         loadConversations, selectConversation, startNewChat, sendMessage,
         deleteConv, clearConvs,

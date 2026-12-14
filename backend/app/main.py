@@ -11,8 +11,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.models.database import AsyncSessionLocal, init_db
-from app.routes import auth, chat, documents, tools, profile
-from app.services.auth_service import seed_fixed_users
+from app.routes import chat, documents, tools, profile
 from app.services.document_service import recover_stale_processing_documents
 
 logging.basicConfig(
@@ -25,40 +24,26 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logger.info("Starting TinniTalluGPT backend...")
+    logger.info("Starting TINNI.AI backend...")
     await init_db()
     async with AsyncSessionLocal() as db:
-        await seed_fixed_users(db)
         recovered = await recover_stale_processing_documents(db)
         if recovered:
             logger.info("Recovered %d stale processing document(s) on startup.", recovered)
-    # Ensure upload directory exists
     os.makedirs(settings.upload_dir, exist_ok=True)
     os.makedirs(settings.chroma_db_path, exist_ok=True)
     logger.info("Database initialized. Upload dir: %s", settings.upload_dir)
     if not settings.groq_api_key:
         logger.warning("⚠  GROQ_API_KEY is not set. Chat features will not work.")
-    if settings.secret_key == "change-me-to-a-random-secret":
-        logger.error(
-            "🚨 CRITICAL: SECRET_KEY is set to the insecure default value! "
-            "Every server restart will invalidate ALL existing user sessions because the "
-            "token signature key changes. Set SECRET_KEY to a stable random value in "
-            "Render > Environment Variables. Generate one with: "
-            "python -c \"import secrets; print(secrets.token_hex(32))\""
-        )
     if settings.app_env == "production":
-        logger.info(
-            "Production mode — CORS origins: %s | Session TTL: %dh",
-            settings.allowed_origins_list,
-            settings.session_expire_hours,
-        )
+        logger.info("Production mode — CORS origins: %s", settings.allowed_origins_list)
     yield
-    logger.info("Shutting down TinniTalluGPT backend.")
+    logger.info("Shutting down TINNI.AI backend.")
 
 
 app = FastAPI(
-    title="TinniTalluGPT API",
-    description="Backend API for TinniTalluGPT AI assistant.",
+    title="TINNI.AI API",
+    description="Backend API for TINNI.AI assistant.",
     version="1.0.0",
     lifespan=lifespan,
     docs_url="/docs" if settings.app_env != "production" else None,
@@ -76,7 +61,6 @@ app.add_middleware(
 )
 
 
-# Global error handlers
 @app.exception_handler(ValueError)
 async def value_error_handler(request: Request, exc: ValueError):
     return JSONResponse(status_code=400, content={"detail": str(exc)})
@@ -92,7 +76,6 @@ async def generic_error_handler(request: Request, exc: Exception):
 
 
 # Routes
-app.include_router(auth.router)
 app.include_router(chat.router)
 app.include_router(documents.router)
 app.include_router(tools.router)
@@ -102,12 +85,10 @@ app.include_router(profile.router)
 @app.get("/health")
 async def health():
     s = get_settings()
-    db_type = "sqlite" if s.async_database_url.startswith("sqlite") else "postgresql"
     return {
         "status": "ok",
         "app_env": s.app_env,
-        "database": db_type,
+        "database": "sqlite",
         "model": s.groq_model,
         "api_key_configured": bool(s.groq_api_key),
-        "secret_key_configured": bool(s.secret_key and s.secret_key != "change-me-to-a-random-secret"),
     }

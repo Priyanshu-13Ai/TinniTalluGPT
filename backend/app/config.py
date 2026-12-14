@@ -17,15 +17,9 @@ class Settings(BaseSettings):
 
     # App
     app_env: str = "development"
-    secret_key: str = "change-me-to-a-random-secret"
     allowed_origins: str = "http://localhost:5173,http://localhost:3000"
-    session_expire_hours: int = 168  # 7 days
 
-    # Fixed users (must be set via PRIYANSHU_PASSWORD / VIVEK_PASSWORD in .env)
-    priyanshu_password: str = ""
-    vivek_password: str = ""
-
-    # Database
+    # Database (SQLite)
     database_url: str = "sqlite+aiosqlite:///./tinnitallu.db"
 
     # Files
@@ -43,16 +37,6 @@ class Settings(BaseSettings):
     @property
     def max_file_size_bytes(self) -> int:
         return self.max_file_size_mb * 1024 * 1024
-
-    @property
-    def async_database_url(self) -> str:
-        """Normalize postgres:// or postgresql:// URLs to postgresql+asyncpg://."""
-        url = self.database_url.strip()
-        if url.startswith("postgres://"):
-            return "postgresql+asyncpg://" + url[len("postgres://"):]
-        if url.startswith("postgresql://") and "+asyncpg" not in url:
-            return "postgresql+asyncpg://" + url[len("postgresql://"):]
-        return url
 
 
 @lru_cache

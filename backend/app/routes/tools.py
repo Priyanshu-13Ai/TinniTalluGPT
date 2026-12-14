@@ -4,13 +4,13 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException
+from app.models.database import get_default_user
 from app.models.tables import User
 from app.schemas.schemas import (
     EmailRequest, EmailResponse,
     ApplicationRequest, ApplicationResponse,
     JobAnalysisRequest, JobAnalysisResponse,
 )
-from app.services.auth_service import get_current_user
 from app.services.email_service import process_email
 from app.services.application_service import generate_application, analyze_job
 
@@ -19,7 +19,7 @@ router = APIRouter(prefix="/api", tags=["tools"])
 
 
 @router.post("/email/draft", response_model=EmailResponse)
-async def email_draft(request: EmailRequest, _user: User = Depends(get_current_user)):
+async def email_draft(request: EmailRequest, _user: User = Depends(get_default_user)):
     """Process an email request (draft, rewrite, etc.)."""
     try:
         result = await process_email(
@@ -37,7 +37,7 @@ async def email_draft(request: EmailRequest, _user: User = Depends(get_current_u
 
 
 @router.post("/application/generate", response_model=ApplicationResponse)
-async def application_generate(request: ApplicationRequest, _user: User = Depends(get_current_user)):
+async def application_generate(request: ApplicationRequest, _user: User = Depends(get_default_user)):
     """Generate application content grounded in provided resume."""
     try:
         result = await generate_application(
@@ -56,7 +56,7 @@ async def application_generate(request: ApplicationRequest, _user: User = Depend
 
 
 @router.post("/job/analyze", response_model=JobAnalysisResponse)
-async def job_analyze(request: JobAnalysisRequest, _user: User = Depends(get_current_user)):
+async def job_analyze(request: JobAnalysisRequest, _user: User = Depends(get_default_user)):
     """Analyze a job description and optionally match it to a resume."""
     try:
         result = await analyze_job(

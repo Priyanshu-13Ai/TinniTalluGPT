@@ -6,29 +6,6 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 
-# ─── Auth ─────────────────────────────────────────────────────────────────────
-
-class LoginRequest(BaseModel):
-    username: str = Field(..., min_length=1, max_length=50)
-    password: str = Field(..., min_length=1, max_length=255)
-
-
-class AuthUserOut(BaseModel):
-    id: str
-    username: str
-    name: str
-    email: Optional[str] = None
-    avatar_url: Optional[str] = None
-    created_at: datetime
-
-    model_config = {"from_attributes": True}
-
-
-class AuthResponse(BaseModel):
-    user: AuthUserOut
-    access_token: Optional[str] = None
-
-
 # ─── Chat ─────────────────────────────────────────────────────────────────────
 
 class ChatMessage(BaseModel):

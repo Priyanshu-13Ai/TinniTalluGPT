@@ -12,13 +12,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 
 from app.config import get_settings
-from app.models.database import get_db
+from app.models.database import get_db, get_default_user
 from app.models.tables import Conversation, Document, DocumentChunk, Message, User
 from app.schemas.schemas import (
     ChatRequest, ChatResponse, ConversationOut, ConversationListItem,
     MessageOut,
 )
-from app.services.auth_service import get_current_user
 from app.services.chat_service import process_chat, stream_chat
 from app.services.response_sanitizer import sanitize_ai_response
 
@@ -49,7 +48,7 @@ async def _get_owned_conversation(
 @router.post("/chat")
 async def chat(
     request: ChatRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Main chat endpoint. Enforces authenticated user ownership."""
@@ -102,7 +101,7 @@ async def chat(
 
 @router.post("/conversations", response_model=ConversationOut)
 async def create_conversation(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Create a new empty conversation owned by the authenticated user."""
@@ -122,7 +121,7 @@ async def create_conversation(
 @router.get("/conversations", response_model=list[ConversationListItem])
 async def list_conversations(
     limit: int = Query(50, le=100),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """List recent conversations belonging ONLY to the authenticated user."""
@@ -147,7 +146,7 @@ async def list_conversations(
 @router.get("/conversations/{conversation_id}", response_model=ConversationOut)
 async def get_conversation(
     conversation_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Get a conversation and its messages after verifying ownership."""
@@ -180,7 +179,7 @@ async def get_conversation(
 async def send_conversation_message(
     conversation_id: str,
     request: ConversationMessageRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Send a message to an existing owned conversation."""
@@ -204,7 +203,7 @@ async def send_conversation_message(
 @router.delete("/conversations/{conversation_id}")
 async def delete_conversation(
     conversation_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Delete a conversation, its messages, and any conversation-attached documents."""
@@ -232,7 +231,7 @@ async def delete_conversation(
 
 @router.delete("/conversations")
 async def clear_all_conversations(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Clear all conversations belonging ONLY to the authenticated user."""

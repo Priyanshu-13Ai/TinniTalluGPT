@@ -9,10 +9,9 @@ from fastapi import APIRouter, Depends, HTTPException, UploadFile, File
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, delete
 
-from app.models.database import get_db
+from app.models.database import get_db, get_default_user
 from app.models.tables import Conversation, Document, DocumentChunk, User
 from app.schemas.schemas import DocumentOut
-from app.services.auth_service import get_current_user
 from app.services.document_service import save_upload, process_document, _delete_chroma_collection
 from app.config import get_settings
 
@@ -39,7 +38,7 @@ def _to_document_out(doc: Document) -> DocumentOut:
 async def upload_document(
     file: UploadFile = File(...),
     conversation_id: str | None = None,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Upload and durably process a document owned by the authenticated user."""
@@ -94,7 +93,7 @@ async def upload_document(
 @router.post("/{document_id}/retry", response_model=DocumentOut)
 async def retry_document(
     document_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Retry processing a failed document if its original file is still available."""
@@ -127,7 +126,7 @@ async def retry_document(
 
 @router.get("", response_model=list[DocumentOut])
 async def list_documents(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """List documents belonging ONLY to the authenticated user."""
@@ -143,7 +142,7 @@ async def list_documents(
 @router.get("/{document_id}", response_model=DocumentOut)
 async def get_document(
     document_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Get a document's status after verifying ownership."""
@@ -158,7 +157,7 @@ async def get_document(
 @router.delete("/{document_id}")
 async def delete_document(
     document_id: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Delete an owned document, its chunks, and its vector collection."""
@@ -182,7 +181,7 @@ async def delete_document(
 
 @router.delete("")
 async def delete_all_documents(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Delete all documents belonging ONLY to the authenticated user."""

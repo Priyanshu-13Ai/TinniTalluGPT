@@ -5,16 +5,15 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.database import get_db
+from app.models.database import get_db, get_default_user
 from app.models.tables import User
 from app.schemas.schemas import ProfileOut, ProfileUpdate
-from app.services.auth_service import get_current_user
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
 
 
 @router.get("", response_model=ProfileOut)
-async def get_profile(current_user: User = Depends(get_current_user)):
+async def get_profile(current_user: User = Depends(get_default_user)):
     return ProfileOut(
         id=current_user.id,
         name=current_user.name,
@@ -27,7 +26,7 @@ async def get_profile(current_user: User = Depends(get_current_user)):
 @router.patch("", response_model=ProfileOut)
 async def update_profile(
     update: ProfileUpdate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_default_user),
     db: AsyncSession = Depends(get_db),
 ):
     if update.name is not None:

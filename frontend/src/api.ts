@@ -1,75 +1,26 @@
-// API client — all requests go through the backend with HTTP-only session cookies
+// API client — communicates with the FastAPI backend
 
-// VITE_API_URL must be set to the Render backend URL on Vercel, e.g.:
-//   https://tinnitallugpt-1.onrender.com
-// If not set, falls back to relative /api (only works in local dev with vite proxy).
 const API_ROOT = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '')
 const API_BASE = API_ROOT ? `${API_ROOT}/api` : '/api'
 
 if (import.meta.env.DEV) {
-  console.info('[TinniTalluGPT] API_BASE =', API_BASE)
+  console.info('[TINNI.AI] API_BASE =', API_BASE)
 }
 if (!API_ROOT && import.meta.env.PROD) {
   console.error(
-    '[TinniTalluGPT] VITE_API_URL is not set! ' +
-    'Set it to your Render backend URL in Vercel environment variables. ' +
-    'All API calls will fail in production without this.',
+    '[TINNI.AI] VITE_API_URL is not set! ' +
+    'Set it to your Render backend URL in Vercel environment variables.',
   )
-}
-
-const AUTH_TOKEN_KEY = 'tg-auth-token'
-
-export function getStoredToken(): string | null {
-  try {
-    return localStorage.getItem(AUTH_TOKEN_KEY)
-  } catch {
-    return null
-  }
-}
-
-export function setStoredToken(token: string | null): void {
-  try {
-    if (token) {
-      localStorage.setItem(AUTH_TOKEN_KEY, token)
-    } else {
-      localStorage.removeItem(AUTH_TOKEN_KEY)
-    }
-  } catch {
-    // Ignore storage errors in restricted environments; cookie fallback still applies
-  }
-}
-
-function authHeaders(extra?: HeadersInit): Record<string, string> {
-  const headers: Record<string, string> = {}
-  const token = getStoredToken()
-  if (token) {
-    headers['Authorization'] = `Bearer ${token}`
-  }
-  if (extra) {
-    if (extra instanceof Headers) {
-      extra.forEach((v, k) => { headers[k] = v })
-    } else if (Array.isArray(extra)) {
-      extra.forEach(([k, v]) => { headers[k] = v })
-    } else {
-      Object.assign(headers, extra)
-    }
-  }
-  return headers
-}
-
-export class UnauthorizedError extends Error {
-  constructor(message = 'Your session has expired. Please log in again.') {
-    super(message)
-    this.name = 'UnauthorizedError'
-  }
 }
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const target = `${API_BASE}${path}`
   const fetchInit: RequestInit = {
     ...options,
-    credentials: 'include',
-    headers: authHeaders({ 'Content-Type': 'application/json', ...(options?.headers as Record<string, string> | undefined) }),
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options?.headers as Record<string, string> | undefined),
+    },
   }
 
   let res: Response
@@ -91,25 +42,12 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: `HTTP ${res.status}` }))
-    if (res.status === 401) {
-      setStoredToken(null)
-      throw new UnauthorizedError(err.detail || 'Your session has expired. Please log in again.')
-    }
     throw new Error(err.detail || `Request failed: ${res.status}`)
   }
   return res.json()
 }
 
 // ─── Types ───────────────────────────────────────────────────────────────────
-
-export interface AuthUser {
-  id: string
-  username: string
-  name: string
-  email?: string
-  avatar_url?: string
-  created_at: string
-}
 
 export interface SourceReference {
   document_id: string
@@ -181,30 +119,6 @@ export interface JobAnalysisRequest {
   resume_text?: string
 }
 
-// ─── Auth ────────────────────────────────────────────────────────────────────
-
-export const login = async (username: string, password: string): Promise<{ user: AuthUser; access_token?: string }> => {
-  const data = await request<{ user: AuthUser; access_token?: string }>('/auth/login', {
-    method: 'POST',
-    body: JSON.stringify({ username, password }),
-  })
-  if (data.access_token) {
-    setStoredToken(data.access_token)
-  }
-  return data
-}
-
-export const logout = async (): Promise<{ logged_out: boolean }> => {
-  try {
-    return await request<{ logged_out: boolean }>('/auth/logout', { method: 'POST' })
-  } finally {
-    setStoredToken(null)
-  }
-}
-
-export const getMe = (): Promise<AuthUser> =>
-  request<AuthUser>('/auth/me')
-
 // ─── Chat ────────────────────────────────────────────────────────────────────
 
 export type StreamEvent =
@@ -223,8 +137,7 @@ export async function* streamChat(params: {
   try {
     res = await fetch(`${API_BASE}/chat`, {
       method: 'POST',
-      credentials: 'include',
-      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...params, stream: true }),
     })
   } catch (networkErr: any) {
@@ -233,10 +146,6 @@ export async function* streamChat(params: {
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Chat request failed' }))
-    if (res.status === 401) {
-      setStoredToken(null)
-      throw new UnauthorizedError(err.detail || 'Your session has expired. Please log in again.')
-    }
     yield { type: 'error', detail: err.detail || 'Chat request failed' }
     return
   }
@@ -305,8 +214,6 @@ export async function uploadDocument(file: File, conversationId?: string): Promi
   try {
     res = await fetch(`${API_BASE}/documents/upload`, {
       method: 'POST',
-      credentials: 'include',
-      headers: authHeaders(),
       body: form,
     })
   } catch (networkErr: any) {
@@ -314,10 +221,6 @@ export async function uploadDocument(file: File, conversationId?: string): Promi
   }
   if (!res.ok) {
     const err = await res.json().catch(() => ({ detail: 'Upload failed' }))
-    if (res.status === 401) {
-      setStoredToken(null)
-      throw new UnauthorizedError(err.detail || 'Your session has expired. Please log in again.')
-    }
     throw new Error(err.detail || 'Upload failed')
   }
   return res.json()
