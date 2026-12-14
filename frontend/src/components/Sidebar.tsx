@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { PenSquare, MessageCircle, MoreHorizontal, Trash2, Settings } from 'lucide-react'
 import { useApp } from '../AppContext'
-import { Logo } from './Logo'
 import { ResizableSidebar } from './ResizableSidebar'
 
 interface Props {
@@ -54,7 +53,6 @@ export function Sidebar({ onSettingsOpen }: Props) {
         {/* Header */}
         <div className="sidebar-header">
           <div className="sidebar-logo">
-            <Logo size={36} />
             <span>TINNI.AI</span>
           </div>
         </div>
