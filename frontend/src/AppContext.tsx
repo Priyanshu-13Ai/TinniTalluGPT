@@ -1,9 +1,9 @@
 import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react'
 import {
-  Conversation, Message, Document, Profile, SourceReference,
+  Conversation, Message, Document, SourceReference,
   listConversations, getConversation, deleteConversation, clearAllConversations,
   listDocuments, getDocument, uploadDocument, retryDocument, deleteDocument, deleteAllDocuments,
-  getProfile, updateProfile, streamChat,
+  streamChat,
 } from './api'
 
 interface AppState {
@@ -14,7 +14,6 @@ interface AppState {
   messages: Message[]
   documents: Document[]
   activeDocumentIds: string[]
-  profile: Profile | null
   isLoading: boolean
   isSending: boolean
   error: string | null
@@ -37,8 +36,6 @@ interface AppActions {
   removeDoc: (id: string) => Promise<void>
   clearDocs: () => Promise<void>
   toggleDocumentActive: (id: string) => void
-  loadProfile: () => Promise<void>
-  saveProfile: (data: Partial<Profile>) => Promise<void>
   setError: (e: string | null) => void
 }
 
@@ -54,7 +51,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [messages, setMessages] = useState<Message[]>([])
   const [documents, setDocuments] = useState<Document[]>([])
   const [activeDocumentIds, setActiveDocumentIds] = useState<string[]>([])
-  const [profile, setProfile] = useState<Profile | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isSending, setIsSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -110,21 +106,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   }, [])
 
-  const loadProfile = useCallback(async () => {
-    try {
-      const p = await getProfile()
-      setProfile(p)
-    } catch {
-      // ignore
-    }
-  }, [])
-
   // Load workspace data on mount
   useEffect(() => {
     loadConversations()
     loadDocuments()
-    loadProfile()
-  }, [loadConversations, loadDocuments, loadProfile])
+  }, [loadConversations, loadDocuments])
 
   const selectConversation = useCallback(async (id: string) => {
     setActiveConversationId(id)
@@ -369,11 +355,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     )
   }, [])
 
-  const saveProfile = useCallback(async (data: Partial<Profile>) => {
-    const updated = await updateProfile(data)
-    setProfile(updated)
-  }, [])
-
   const toggleSidebar = () => setSidebarOpen(o => !o)
 
   return (
@@ -381,12 +362,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
       value={{
         theme, sidebarOpen, conversations, activeConversationId,
         messages, documents, activeDocumentIds,
-        profile, isLoading, isSending, error, toast,
+        isLoading, isSending, error, toast,
         setTheme, toggleSidebar, setSidebarOpen,
         loadConversations, selectConversation, startNewChat, sendMessage,
         deleteConv, clearConvs,
         loadDocuments, uploadDoc, retryDoc, removeDoc, clearDocs, toggleDocumentActive,
-        loadProfile, saveProfile,
         setError,
       }}
     >

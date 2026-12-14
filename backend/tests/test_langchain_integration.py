@@ -1,4 +1,4 @@
-"""Automated tests for LangChain integration across LLM, RAG, Document, Email, and Job services."""
+"""Automated tests for LangChain integration across LLM, RAG, and Document services."""
 
 import os
 import sys
@@ -17,14 +17,12 @@ from sqlalchemy.pool import NullPool
 
 from app.models.database import Base
 from app.models.tables import Document, DocumentChunk, User
-from app.services.application_service import analyze_job
 from app.services.document_service import (
     _load_langchain_documents_sync,
     _text_splitter,
     process_document,
     retrieve_relevant_chunks,
 )
-from app.services.email_service import process_email
 from app.services.llm_service import IntentClassification, LLMService, to_langchain_messages
 from app.services.rag_service import UserIsolatedDocumentRetriever, answer_with_rag
 
@@ -180,31 +178,6 @@ class TestLangChainIntegration(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(lc_docs[0].metadata["filename"], "orion.pdf")
 
             await engine.dispose()
-
-    async def test_7_email_and_job_analysis_with_langchain(self):
-        mock_llm = MagicMock()
-        mock_llm.complete = AsyncMock(return_value="Subject: Follow-up\n---\nHello, following up on our meeting.")
-        with patch("app.services.email_service.get_llm_service", return_value=mock_llm):
-            res = await process_email("draft", "Follow up on meeting", None, "professional")
-        self.assertEqual(res["subject"], "Follow-up")
-        self.assertIn("following up", res["body"])
-
-        mock_llm.complete_json = AsyncMock(return_value={
-            "role": "Backend Engineer",
-            "required_skills": ["Python", "FastAPI"],
-            "preferred_skills": [],
-            "responsibilities": ["Build APIs"],
-            "experience_requirements": "2+ years",
-            "education_requirements": "BS CS",
-            "candidate_matches": ["Python"],
-            "missing_skills": ["FastAPI"],
-            "suggested_preparation": ["Review FastAPI"],
-            "confidence": "high",
-        })
-        with patch("app.services.application_service.get_llm_service", return_value=mock_llm):
-            jd = await analyze_job("Looking for Python FastAPI engineer", None)
-        self.assertEqual(jd["role"], "Backend Engineer")
-        self.assertEqual(jd["candidate_matches"], [])
 
 
 if __name__ == "__main__":

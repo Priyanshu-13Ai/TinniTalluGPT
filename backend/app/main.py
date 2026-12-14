@@ -11,7 +11,7 @@ from fastapi.responses import JSONResponse
 
 from app.config import get_settings
 from app.models.database import AsyncSessionLocal, init_db
-from app.routes import chat, documents, tools, profile
+from app.routes import chat, documents
 from app.services.document_service import recover_stale_processing_documents
 
 logging.basicConfig(
@@ -78,8 +78,6 @@ async def generic_error_handler(request: Request, exc: Exception):
 # Routes
 app.include_router(chat.router)
 app.include_router(documents.router)
-app.include_router(tools.router)
-app.include_router(profile.router)
 
 
 @app.get("/health")

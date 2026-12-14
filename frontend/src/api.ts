@@ -84,41 +84,6 @@ export interface Document {
   created_at: string
 }
 
-export interface Profile {
-  id: string
-  name: string
-  email?: string
-  avatar_url?: string
-  created_at: string
-}
-
-export interface EmailRequest {
-  action: string
-  input_text: string
-  context?: string
-  tone?: string
-}
-
-export interface EmailResponse {
-  subject?: string
-  body: string
-  tone: string
-  action: string
-}
-
-export interface ApplicationRequest {
-  action: string
-  resume_text: string
-  job_description: string
-  additional_info?: string
-  specific_question?: string
-}
-
-export interface JobAnalysisRequest {
-  job_description: string
-  resume_text?: string
-}
-
 // ─── Chat ────────────────────────────────────────────────────────────────────
 
 export type StreamEvent =
@@ -177,9 +142,6 @@ export async function* streamChat(params: {
 export const listConversations = (): Promise<Conversation[]> =>
   request<Conversation[]>('/conversations')
 
-export const createConversation = (): Promise<Conversation> =>
-  request<Conversation>('/conversations', { method: 'POST' })
-
 export const getConversation = (id: string): Promise<Conversation> =>
   request<Conversation>(`/conversations/${id}`)
 
@@ -225,24 +187,3 @@ export async function uploadDocument(file: File, conversationId?: string): Promi
   }
   return res.json()
 }
-
-// ─── Email ───────────────────────────────────────────────────────────────────
-
-export const draftEmail = (req: EmailRequest): Promise<EmailResponse> =>
-  request<EmailResponse>('/email/draft', { method: 'POST', body: JSON.stringify(req) })
-
-// ─── Application ─────────────────────────────────────────────────────────────
-
-export const generateApplication = (req: ApplicationRequest) =>
-  request('/application/generate', { method: 'POST', body: JSON.stringify(req) })
-
-export const analyzeJob = (req: JobAnalysisRequest) =>
-  request('/job/analyze', { method: 'POST', body: JSON.stringify(req) })
-
-// ─── Profile ─────────────────────────────────────────────────────────────────
-
-export const getProfile = (): Promise<Profile> =>
-  request<Profile>('/profile')
-
-export const updateProfile = (data: Partial<Profile>): Promise<Profile> =>
-  request<Profile>('/profile', { method: 'PATCH', body: JSON.stringify(data) })

@@ -82,86 +82,6 @@ PDF_SUMMARY_PROMPT = """You are summarizing a document based ONLY on the provide
 
 Provide a clean, structured summary with section headers and bullet points."""
 
-EMAIL_PROMPT = """You are an email assistant. Your task: {action}
-
-## Rules
-- Do not invent recipient names, company names, or specific facts not provided.
-- If names or companies are missing, use placeholders like [Recipient Name] or [Company Name].
-- Keep the tone {tone}.
-- Do not claim the email was sent.
-
-## Context / Input
-{input_text}
-
-{additional_context}
-
-## Output Format
-Respond with:
-Subject: [subject line]
----
-[email body]"""
-
-APPLICATION_PROMPT = """You are an application writing assistant.
-
-## CRITICAL RULE
-You MUST only use information explicitly present in the provided resume. 
-Do NOT invent experience, skills, projects, achievements, or qualifications.
-If a skill required by the job description is NOT in the resume, explicitly note it as missing.
-
-## Resume Content
-{resume_text}
-
-## Job Description
-{job_description}
-
-{additional_info}
-
-## Task
-{task}
-
-## Constraints
-- Use only resume information provided above.
-- For missing skills, clearly state: "[Skill] is listed in the job description but was not found in the provided resume."
-- Never fabricate work history, grades, or accomplishments.
-- Write in first person unless instructed otherwise."""
-
-JOB_ANALYSIS_PROMPT = """Analyze the following job description and extract structured information.
-
-## Job Description
-{job_description}
-
-{resume_section}
-
-## Output
-Return a JSON object with these exact fields:
-{{
-  "role": "job title",
-  "required_skills": ["skill1", "skill2"],
-  "preferred_skills": ["skill1"],
-  "responsibilities": ["responsibility1"],
-  "experience_requirements": "X years in Y",
-  "education_requirements": "degree requirement",
-  "candidate_matches": ["matched skill/experience from resume - only if resume provided"],
-  "missing_skills": ["skill in JD not in resume - only if resume provided"],
-  "suggested_preparation": ["preparation tip"],
-  "confidence": "high|medium|low"
-}}
-
-Important: candidate_matches and missing_skills must be EMPTY arrays if no resume was provided.
-Return ONLY the JSON object, no markdown."""
-
-REWRITE_PROMPT = """You are a text assistant. Task: {task}
-
-## Input Text
-{input_text}
-
-## Rules
-- Do not add information not present in the input unless the task explicitly asks you to expand.
-- Preserve the original meaning.
-- {additional_instructions}
-
-Provide the result directly without preamble."""
-
 INTENT_DETECTION_PROMPT = """Classify the user's message into exactly one intent category.
 
 ## User Message
@@ -220,13 +140,5 @@ PDF_SUMMARY_PROMPT_TEMPLATE = ChatPromptTemplate.from_messages([
     )),
     ("human", "{input}"),
 ])
-
-EMAIL_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(EMAIL_PROMPT)
-
-APPLICATION_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(APPLICATION_PROMPT)
-
-JOB_ANALYSIS_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(JOB_ANALYSIS_PROMPT)
-
-REWRITE_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(REWRITE_PROMPT)
 
 INTENT_DETECTION_PROMPT_TEMPLATE = ChatPromptTemplate.from_template(INTENT_DETECTION_PROMPT)
