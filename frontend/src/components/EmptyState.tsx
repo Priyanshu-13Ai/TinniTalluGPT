@@ -1,4 +1,3 @@
-import { Sparkles, FileText, Code2, MessageCircle, Lightbulb } from 'lucide-react'
 import { Logo } from './Logo'
 
 interface Props {
@@ -6,11 +5,11 @@ interface Props {
 }
 
 const SUGGESTIONS = [
-  { icon: <Sparkles size={13} />, label: 'Summarise something' },
-  { icon: <FileText size={13} />, label: 'Explain a concept' },
-  { icon: <Code2 size={13} />, label: 'Write or debug code' },
-  { icon: <MessageCircle size={13} />, label: 'Draft an email' },
-  { icon: <Lightbulb size={13} />, label: 'Brainstorm ideas' },
+  'Summarise something',
+  'Explain a concept',
+  'Write or debug code',
+  'Draft an email',
+  'Brainstorm ideas',
 ]
 
 export function EmptyState({ onPrompt }: Props) {
@@ -26,15 +25,14 @@ export function EmptyState({ onPrompt }: Props) {
 
       {onPrompt && (
         <div className="suggestion-chips">
-          {SUGGESTIONS.map((s, i) => (
+          {SUGGESTIONS.map((label, i) => (
             <button
               key={i}
               className="suggestion-chip"
               style={{ animationDelay: `${i * 60}ms` }}
-              onClick={() => onPrompt(s.label)}
+              onClick={() => onPrompt(label)}
             >
-              {s.icon}
-              {s.label}
+              {label}
             </button>
           ))}
         </div>
