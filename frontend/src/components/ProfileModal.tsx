@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { X, LogOut } from 'lucide-react'
+import { X } from 'lucide-react'
 import { useApp } from '../AppContext'
 
 interface Props {
@@ -7,7 +7,7 @@ interface Props {
 }
 
 export function ProfileModal({ onClose }: Props) {
-  const { currentUser, profile, saveProfile, logoutUser } = useApp()
+  const { currentUser, profile, saveProfile } = useApp()
   const [name, setName] = useState(currentUser?.name || profile?.name || '')
   const [email, setEmail] = useState(currentUser?.email || profile?.email || '')
   const [saving, setSaving] = useState(false)
@@ -24,11 +24,6 @@ export function ProfileModal({ onClose }: Props) {
     } finally {
       setSaving(false)
     }
-  }
-
-  const handleLogout = async () => {
-    onClose()
-    await logoutUser()
   }
 
   return (
@@ -88,18 +83,6 @@ export function ProfileModal({ onClose }: Props) {
           >
             {saved ? '✓ Saved' : saving ? 'Saving...' : 'Save Changes'}
           </button>
-
-          <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span style={{ fontSize: 13, color: 'var(--text-secondary)' }}>Sign out of your session</span>
-            <button
-              className="danger-btn"
-              onClick={handleLogout}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
-            >
-              <LogOut size={14} />
-              <span>Logout</span>
-            </button>
-          </div>
         </div>
       </div>
     </div>

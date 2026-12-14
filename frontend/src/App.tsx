@@ -6,14 +6,12 @@ import { ChatWindow } from './components/ChatWindow'
 import { ChatInput } from './components/ChatInput'
 import { SettingsModal } from './components/SettingsModal'
 import { ProfileModal } from './components/ProfileModal'
-import { LoginScreen } from './components/LoginScreen'
 import { Logo } from './components/Logo'
 import './index.css'
 import './styles.css'
 
 export default function App() {
   const {
-    currentUser, authChecking,
     messages, isLoading, error, toast,
     sendMessage, sidebarOpen, toggleSidebar, theme,
   } = useApp()
@@ -22,18 +20,6 @@ export default function App() {
 
   const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
   const isDark = theme === 'dark' || (theme === 'system' && prefersDark)
-
-  if (authChecking) {
-    return (
-      <div className="login-page">
-        <div className="spinner" />
-      </div>
-    )
-  }
-
-  if (!currentUser) {
-    return <LoginScreen />
-  }
 
   const handlePrompt = (text: string) => {
     sendMessage(text)

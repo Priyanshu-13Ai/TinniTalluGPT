@@ -148,40 +148,19 @@ def verify_session_token(token: str) -> Optional[str]:
 
 
 async def get_current_user(request: Request, db: AsyncSession = Depends(get_db)) -> User:
-    """Resolve the authenticated user from Authorization Bearer header or HTTP-only cookie."""
-    auth_header = request.headers.get("authorization", "")
-    bearer_token = auth_header[7:].strip() if auth_header.lower().startswith("bearer ") else None
-    cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
-
-    if bearer_token:
-        token = bearer_token
-        auth_source = "bearer"
-    elif cookie_token:
-        token = cookie_token
-        auth_source = "cookie"
-    else:
-        logger.info(
-            "Auth failed (401): neither Bearer token nor '%s' cookie present on %s %s (origin=%s)",
-            SESSION_COOKIE_NAME,
-            request.method,
-            request.url.path,
-            request.headers.get("origin", "unknown"),
-        )
-        raise HTTPException(status_code=401, detail="Not authenticated. Please log in.")
-
-    user_id = verify_session_token(token)
-    if not user_id:
-        logger.warning(
-            "Auth failed (401): invalid or expired %s token on %s %s",
-            auth_source,
-            request.method,
-            request.url.path,
-        )
-        raise HTTPException(status_code=401, detail="Your session has expired. Please log in again.")
-
-    user = await db.get(User, user_id)
+    """Auth disabled for now: always return the default workspace user."""
+    default_spec = FIXED_USERS[0]
+    user = await db.get(User, default_spec["id"])
     if not user:
-        logger.warning("Auth failed (401): %s token had valid uid=%s but user not found in DB", auth_source, user_id)
-        raise HTTPException(status_code=401, detail="Your session has expired. Please log in again.")
-
+        result = await db.execute(select(User).limit(1))
+        user = result.scalar_one_or_none()
+    if not user:
+        user = User(
+            id=default_spec["id"],
+            username=default_spec["username"],
+            name=default_spec["name"],
+        )
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
     return user
