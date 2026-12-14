@@ -27,9 +27,9 @@ from app.models.tables import Document, DocumentChunk
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
-CHUNK_SIZE = 800
-CHUNK_OVERLAP = 150
-TOP_K = 5
+CHUNK_SIZE = 1000
+CHUNK_OVERLAP = 200
+TOP_K = 8
 SIMILARITY_THRESHOLD = 0.05
 
 _text_splitter = RecursiveCharacterTextSplitter(
@@ -497,14 +497,17 @@ async def retrieve_relevant_chunks(
 
     results = sorted(merged_by_id.values(), key=lambda x: x["similarity"], reverse=True)[:top_k]
 
-    if not results and db is not None and intent in {"PDF_SUMMARY", "PDF_QA", "PDF_EXTRACTION", "UNKNOWN", "TEXT_SUMMARY"}:
-        overview_triggers = {"all", "about", "summary", "summarize", "overview", "describe", "explain", "document", "pdf", "file", "contents"}
+    if db is not None and intent in {"PDF_SUMMARY", "PDF_QA", "PDF_EXTRACTION", "UNKNOWN", "TEXT_SUMMARY"}:
+        overview_triggers = {"all", "about", "summary", "summarize", "overview", "describe", "explain", "document", "pdf", "file", "contents", "resume", "cv"}
         q_tokens = set(_tokenize(query))
-        if intent == "PDF_SUMMARY" or bool(q_tokens & overview_triggers):
+        if not results or (len(results) < top_k and (intent == "PDF_SUMMARY" or bool(q_tokens & overview_triggers))):
+            seen_ids = {r.get("chunk_id") for r in results if r.get("chunk_id")}
             per_doc = max(1, top_k // max(len(doc_ids), 1))
             for doc_id in doc_ids:
-                results.extend(await _retrieve_overview_chunks(doc_id, db, per_doc, user_id=user_id))
-            results = results[:top_k]
+                for ov in await _retrieve_overview_chunks(doc_id, db, per_doc, user_id=user_id):
+                    if ov.get("chunk_id") not in seen_ids and len(results) < top_k:
+                        results.append(ov)
+                        seen_ids.add(ov.get("chunk_id"))
 
     return results
 
@@ -512,9 +515,4 @@ async def retrieve_relevant_chunks(
 def build_context_string(chunks: list[dict]) -> str:
     if not chunks:
         return ""
-    parts = []
-    for chunk in chunks:
-        parts.append(
-            f"[Source: {chunk['filename']} — Page {chunk['page_number']}]\n{chunk['content']}"
-        )
-    return "\n\n---\n\n".join(parts)
+    return "\n\n---\n\n".join(chunk["content"] for chunk in chunks if chunk.get("content"))

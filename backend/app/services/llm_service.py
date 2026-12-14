@@ -6,6 +6,7 @@ import logging
 from typing import AsyncIterator, Literal, Optional, Sequence
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+from langchain_core.output_parsers import StrOutputParser
 from pydantic import BaseModel, Field
 
 from app.config import get_settings
@@ -100,10 +101,7 @@ class LLMService:
 
         try:
             response = await llm.ainvoke(lc_messages)
-            content = response.content
-            if isinstance(content, list):
-                return "".join(str(part.get("text", part)) if isinstance(part, dict) else str(part) for part in content)
-            return str(content or "")
+            return StrOutputParser().invoke(response)
         except Exception as exc:
             logger.error("LangChain ChatGroq completion error: %s", exc)
             raise

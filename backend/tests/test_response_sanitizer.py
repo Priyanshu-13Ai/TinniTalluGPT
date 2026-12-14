@@ -60,6 +60,14 @@ class TestResponseSanitizer(unittest.TestCase):
         self.assertIn("Hello", cleaned)
         self.assertIn("**World**", cleaned)
 
+    def test_inline_source_citations_removed(self):
+        dirty = "Career Objective\n\nMotivated engineer. (Source: Page 1)\n\nSkills: Python [Source: resume.pdf — Page 1]"
+        cleaned = sanitize_ai_response(dirty)
+        self.assertNotIn("Source: Page", cleaned)
+        self.assertNotIn("[Source:", cleaned)
+        self.assertIn("Motivated engineer.", cleaned)
+        self.assertIn("Skills: Python", cleaned)
+
 
 if __name__ == "__main__":
     unittest.main()

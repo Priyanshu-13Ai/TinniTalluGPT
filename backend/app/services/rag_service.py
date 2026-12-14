@@ -1,7 +1,8 @@
 """LangChain RAG orchestration service.
 
-Provides a user-isolated LangChain BaseRetriever, create_stuff_documents_chain /
-create_retrieval_chain QA execution, and grounded evidence preparation for SSE streaming.
+Pipeline:
+  Doc Loader -> Text Splitter -> Embeddings -> VDB (ChromaDB) -> Retriever
+  -> Prompt Template -> LLM (ChatGroq) -> Output Parser (StrOutputParser + Sanitizer) -> Result
 """
 
 from __future__ import annotations
@@ -10,9 +11,17 @@ from typing import Any, Optional
 
 from langchain_core.callbacks import AsyncCallbackManagerForRetrieverRun, CallbackManagerForRetrieverRun
 from langchain_core.documents import Document as LCDocument
+from langchain_core.output_parsers import StrOutputParser
 from langchain_core.retrievers import BaseRetriever
 from pydantic import ConfigDict
 from sqlalchemy.ext.asyncio import AsyncSession
+
+try:
+    from langchain.chains import create_retrieval_chain
+    from langchain.chains.combine_documents import create_stuff_documents_chain
+except ImportError:
+    from langchain_classic.chains import create_retrieval_chain
+    from langchain_classic.chains.combine_documents import create_stuff_documents_chain
 
 from app.prompts.templates import PDF_QA_PROMPT_TEMPLATE, PDF_SUMMARY_PROMPT_TEMPLATE
 from app.schemas.schemas import SourceReference
@@ -25,6 +34,7 @@ from app.services.llm_service import get_llm_service
 from app.services.response_sanitizer import sanitize_ai_response
 
 logger = logging.getLogger(__name__)
+_str_parser = StrOutputParser()
 
 
 class UserIsolatedDocumentRetriever(BaseRetriever):
@@ -62,14 +72,13 @@ class UserIsolatedDocumentRetriever(BaseRetriever):
         )
         return [
             LCDocument(
-                page_content=f"[Source: {c['filename']} — Page {c['page_number']}]\n{c['content']}",
+                page_content=c["content"],
                 metadata={
                     "document_id": c["document_id"],
                     "filename": c["filename"],
                     "source": c["filename"],
                     "page_number": c["page_number"],
                     "chunk_id": c["chunk_id"],
-                    "raw_content": c["content"],
                     "similarity": c["similarity"],
                 },
             )
@@ -81,13 +90,12 @@ def _docs_to_sources(docs: list[LCDocument]) -> list[SourceReference]:
     sources: list[SourceReference] = []
     for d in docs:
         m = d.metadata or {}
-        raw = m.get("raw_content") or d.page_content
         sources.append(
             SourceReference(
                 document_id=m.get("document_id", ""),
                 filename=m.get("filename", m.get("source", "Unknown")),
                 page_number=int(m.get("page_number", 0)),
-                excerpt=str(raw)[:200],
+                excerpt=str(d.page_content)[:200],
             )
         )
     return sources
@@ -101,7 +109,7 @@ async def retrieve_rag_evidence(
     intent: Optional[str] = None,
     top_k: int = TOP_K,
 ) -> tuple[str, list[SourceReference]]:
-    """Retrieve grounded evidence string and SourceReference list using UserIsolatedDocumentRetriever."""
+    """Retrieve clean document context and internal SourceReference list via UserIsolatedDocumentRetriever."""
     retriever = UserIsolatedDocumentRetriever(
         doc_ids=doc_ids,
         user_id=user_id,
@@ -112,14 +120,7 @@ async def retrieve_rag_evidence(
     docs = await retriever.ainvoke(query)
     if not docs:
         return "", []
-    chunks = [
-        {
-            "filename": d.metadata.get("filename", "Unknown"),
-            "page_number": d.metadata.get("page_number", 0),
-            "content": d.metadata.get("raw_content", d.page_content),
-        }
-        for d in docs
-    ]
+    chunks = [{"content": d.page_content} for d in docs]
     return build_context_string(chunks), _docs_to_sources(docs)
 
 
@@ -131,7 +132,7 @@ async def answer_with_rag(
     intent: str = "PDF_QA",
     top_k: int = TOP_K,
 ) -> tuple[str, list[SourceReference]]:
-    """Run full LangChain create_retrieval_chain + create_stuff_documents_chain QA/summary pipeline."""
+    """Run full LangChain RAG chain: Retriever -> PromptTemplate -> ChatGroq -> StrOutputParser -> Sanitizer."""
     try:
         from langchain.chains import create_retrieval_chain
         from langchain.chains.combine_documents import create_stuff_documents_chain
@@ -155,5 +156,6 @@ async def answer_with_rag(
     result: dict[str, Any] = await rag_chain.ainvoke({"input": query})
     context_docs: list[LCDocument] = result.get("context") or []
     sources = _docs_to_sources(context_docs)
-    answer = sanitize_ai_response(str(result.get("answer") or ""))
+    parsed_text = _str_parser.invoke(str(result.get("answer") or ""))
+    answer = sanitize_ai_response(parsed_text)
     return answer, sources

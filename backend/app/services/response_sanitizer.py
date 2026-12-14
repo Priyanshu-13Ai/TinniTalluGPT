@@ -49,6 +49,12 @@ _ESCAPED_TAG_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Remove accidental inline source/page tags emitted by the LLM (e.g. "(Source: Page 1)", "[Source: file.pdf — Page 2]")
+_SOURCE_TAG_RE = re.compile(
+    r"[ \t]*(?:\(\s*Source:\s*[^)\n]+\)|\[\s*Source:\s*[^\]\n]+\])",
+    re.IGNORECASE,
+)
+
 
 def _clean_line_breaks_in_segment(segment: str) -> str:
     """Clean <br> variants in a non-code segment, keeping table rows valid."""
@@ -79,6 +85,7 @@ def _sanitize_non_code(text: str) -> str:
     text = _BLOCK_TAG_RE.sub("\n\n", text)
     text = _UNWANTED_TAG_RE.sub("", text)
     text = _ESCAPED_TAG_RE.sub("", text)
+    text = _SOURCE_TAG_RE.sub("", text)
 
     # 4. Collapse excessive blank lines (3+ newlines -> 2 newlines)
     text = re.sub(r"\n{3,}", "\n\n", text)
