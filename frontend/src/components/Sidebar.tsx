@@ -6,23 +6,18 @@ import { ResizableSidebar } from './ResizableSidebar'
 
 interface Props {
   onSettingsOpen: () => void
-  onProfileOpen: () => void
 }
 
-export function Sidebar({ onSettingsOpen, onProfileOpen }: Props) {
+export function Sidebar({ onSettingsOpen }: Props) {
   const {
-    currentUser,
     sidebarOpen, setSidebarOpen,
     conversations, activeConversationId,
     startNewChat, selectConversation, deleteConv,
-    profile,
   } = useApp()
 
   const [menuConvId, setMenuConvId] = useState<string | null>(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
-
-  const displayName = currentUser?.name || profile?.name || 'User'
 
   const handleNewChat = () => {
     startNewChat()
@@ -122,16 +117,9 @@ export function Sidebar({ onSettingsOpen, onProfileOpen }: Props) {
 
         {/* Footer */}
         <div className="sidebar-footer">
-          <button className="sidebar-footer-btn" onClick={onProfileOpen}>
-            <div className="avatar-sm">
-              {displayName[0]?.toUpperCase() || 'U'}
-            </div>
-            <span style={{ flex: 1, textAlign: 'left' }}>{displayName}</span>
-            <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>›</span>
-          </button>
           <button className="sidebar-footer-btn" onClick={onSettingsOpen}>
             <Settings size={18} />
-            <span>Settings</span>
+            <span style={{ flex: 1, textAlign: 'left' }}>Settings</span>
             <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>›</span>
           </button>
         </div>

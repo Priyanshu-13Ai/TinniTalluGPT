@@ -5,7 +5,6 @@ import { Sidebar } from './components/Sidebar'
 import { ChatWindow } from './components/ChatWindow'
 import { ChatInput } from './components/ChatInput'
 import { SettingsModal } from './components/SettingsModal'
-import { ProfileModal } from './components/ProfileModal'
 import { Logo } from './components/Logo'
 import './index.css'
 import './styles.css'
@@ -16,7 +15,6 @@ export default function App() {
     sendMessage, sidebarOpen, toggleSidebar, theme,
   } = useApp()
   const [showSettings, setShowSettings] = useState(false)
-  const [showProfile, setShowProfile] = useState(false)
 
   const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches
   const isDark = theme === 'dark' || (theme === 'system' && prefersDark)
@@ -29,7 +27,6 @@ export default function App() {
     <div className="app-layout">
       <Sidebar
         onSettingsOpen={() => setShowSettings(true)}
-        onProfileOpen={() => setShowProfile(true)}
       />
 
       <div className="main-area">
@@ -66,7 +63,6 @@ export default function App() {
       {toast && <div className="toast">{toast}</div>}
 
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
-      {showProfile && <ProfileModal onClose={() => setShowProfile(false)} />}
     </div>
   )
 }
